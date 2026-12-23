@@ -76,7 +76,7 @@ export function project(
     day: x.day,
     round: x.round,
     status: x.status,
-    module: x.module,
+    module: x.status === 'pending' && s.config.miniGames.shuffle ? null : x.module,
     variant: x.variant,
   }));
 
@@ -107,6 +107,7 @@ export function project(
       openedAt: s.stepOpenedAt,
       closesAt: s.stepClosesAt,
       rehearsal: s.config.rehearsal.enabled,
+      speed: s.speed ?? 1,
       traitorCount: s.traitorCount,
       aliveCount: s.players.filter(isAlive).length,
       commitmentHash: s.commitment?.hash ?? null,
@@ -259,7 +260,7 @@ function lobbyView(s: GameState) {
   const { plan, viability } = previewPlan(s.config, n);
   return {
     config: s.config,
-    plan: plan.map((p, idx) => ({ idx, kind: p.kind, day: p.day, round: p.round, status: 'pending' as const, module: p.module, variant: p.variant })),
+    plan: plan.map((p, idx) => ({ idx, kind: p.kind, day: p.day, round: p.round, status: 'pending' as const, module: s.config.miniGames.shuffle ? null : p.module, variant: p.variant })),
     viability: {
       traitors: viability.traitors,
       aliveAtFinalRoundStart: viability.aliveAtFinalRoundStart,

@@ -3,7 +3,7 @@ import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
 import type { z } from 'zod';
 import { getDb, gameByCode, type GameRow } from '@traitors/db';
-import { sessionFromToken } from '@traitors/server';
+import { sessionFromToken, tableTokenOk } from '@traitors/server';
 
 export const cookieName = (code: string) => `tr_${code.toUpperCase()}`;
 
@@ -53,6 +53,12 @@ export async function currentPlayer(code: string): Promise<{ game: GameRow; play
   const s = await sessionFromToken(token);
   if (!s || s.gameId !== game.id) return null;
   return { game, playerId: s.playerId };
+}
+
+/** The game, if `t` is its current table-screen token. */
+export async function tableGame(code: string, t: string | null): Promise<GameRow | null> {
+  const game = await findGame(code);
+  return game && tableTokenOk(game.tableTokenHash, t) ? game : null;
 }
 
 export async function setSessionCookie(res: NextResponse, code: string, token: string) {

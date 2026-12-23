@@ -3,7 +3,7 @@
  * receives passes through engine.project() or the audience filter here.
  */
 import { canRead, project } from '@traitors/engine';
-import { eventsSince, gameById, getDb, listMessages } from '@traitors/db';
+import { eventsSince, gameById, getDb, listMessages, messagesByIds, reactionsFor } from '@traitors/db';
 import { loadState } from '@traitors/db/secrets';
 import { type ChatMessageView, type StoredEvent, type Viewer, type ViewerState, canSee } from '@traitors/shared';
 import { clock } from './clock';
@@ -42,9 +42,29 @@ export async function chatHistory(
   if (!state) return { ok: false, status: 404, error: 'Game not found' };
   if (!canRead(state, playerId, channel)) return { ok: false, status: 403, error: 'Not allowed' };
   const rows = await listMessages(db, gameId, channel, beforeSeq);
+  const replyIds = [...new Set(rows.map((r) => r.replyTo).filter((x): x is string => !!x))];
+  const refs = new Map((await messagesByIds(db, gameId, replyIds)).filter((m) => m.channel === channel).map((m) => [m.id, m]));
+  const reactions = new Map<string, Record<string, string[]>>();
+  for (const r of await reactionsFor(db, rows.map((m) => m.id))) {
+    const byEmoji = reactions.get(r.messageId) ?? {};
+    (byEmoji[r.emoji] ??= []).push(r.playerId);
+    reactions.set(r.messageId, byEmoji);
+  }
   return {
     ok: true,
-    messages: rows.map((r) => ({ id: r.id, channel: r.channel, senderId: r.senderId, body: r.body, createdAt: r.createdAt.toISOString(), seq: r.seq })),
+    messages: rows.map((r) => {
+      const ref = r.replyTo ? refs.get(r.replyTo) : undefined;
+      return {
+        id: r.id,
+        channel: r.channel,
+        senderId: r.senderId,
+        body: r.body,
+        createdAt: r.createdAt.toISOString(),
+        seq: r.seq,
+        replyTo: ref ? { id: ref.id, senderId: ref.senderId, body: ref.body.slice(0, 120) } : null,
+        reactions: reactions.get(r.id) ?? {},
+      };
+    }),
   };
 }
 

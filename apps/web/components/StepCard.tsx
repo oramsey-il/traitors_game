@@ -6,7 +6,7 @@ import { type GameHook, buzz, formatClock, formatRemaining, useNow } from '@/lib
 import { RoleCard } from './RoleCard';
 import { RulesText } from './Rules';
 import { Avatar, Card, PlayerPicker, RoleBadge, Title, toast } from './ui';
-import { Vault } from './Vault';
+import { MissionBody } from './Missions';
 
 export function StepCard({ s, g, openChannel }: { s: ViewerState; g: GameHook; openChannel: (id: string) => void }) {
   const step = s.step;
@@ -48,7 +48,7 @@ export function StepCard({ s, g, openChannel }: { s: ViewerState; g: GameHook; o
             return (
               <Card>
                 <Title sub={step.description}>{step.name}</Title>
-                {step.module === 'vault' ? <Vault s={s} step={step} g={g} openTeamChat={() => step.myTeamId && openChannel(`team:${step.myTeamId}`)} /> : <p>Unknown mission.</p>}
+                <MissionBody s={s} step={step} g={g} openTeamChat={() => step.myTeamId && openChannel(`team:${step.myTeamId}`)} />
                 {step.result ? (
                   <p className="mt-3 rounded-lg bg-black/30 p-3 text-center">
                     Mission over. The pot {step.result.potDelta >= 0 ? 'grew by' : 'lost'} <b>{Math.abs(step.result.potDelta)}</b> {s.game.potLabel}.

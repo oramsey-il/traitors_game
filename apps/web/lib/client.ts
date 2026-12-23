@@ -40,6 +40,7 @@ export function useGame(code: string) {
   const [chat, setChat] = useState<Record<string, ChatMessageView[]>>({});
   const [unread, setUnread] = useState<Record<string, number>>({});
   const [serverOffset, setServerOffset] = useState(0);
+  const [typing, setTyping] = useState<Record<string, Record<string, number>>>({});
   const listeners = useRef(new Set<(e: LiveEvent) => void>());
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSeq = useRef(0);
@@ -74,6 +75,17 @@ export function useGame(code: string) {
     es.onopen = () => setConnected(true);
     es.onerror = () => setConnected(false);
     es.addEventListener('resync', () => void refetch());
+    es.addEventListener('typing', (msg) => {
+      const t = JSON.parse((msg as MessageEvent).data) as { channel: string; playerId: string };
+      const until = Date.now() + 4000;
+      setTyping((all) => ({ ...all, [t.channel]: { ...(all[t.channel] ?? {}), [t.playerId]: until } }));
+      setTimeout(() => setTyping((all) => {
+        const ch = { ...(all[t.channel] ?? {}) };
+        if ((ch[t.playerId] ?? 0) > Date.now()) return all;
+        delete ch[t.playerId];
+        return { ...all, [t.channel]: ch };
+      }), 4100);
+    });
     es.addEventListener('game', (msg) => {
       const e = JSON.parse((msg as MessageEvent).data) as LiveEvent;
       lastSeq.current = Math.max(lastSeq.current, e.seq);
@@ -85,6 +97,27 @@ export function useGame(code: string) {
           return { ...c, [m.channel]: [...list, m] };
         });
         setUnread((u) => ({ ...u, [m.channel]: (u[m.channel] ?? 0) + 1 }));
+        // A message ends that sender's typing indicator.
+        if (m.senderId) setTyping((all) => {
+          const ch = { ...(all[m.channel] ?? {}) };
+          delete ch[m.senderId!];
+          return { ...all, [m.channel]: ch };
+        });
+      } else if (e.type === 'CHAT_REACTION') {
+        const r = e.payload as { channel: string; messageId: string; emoji: string; playerId: string; on: boolean };
+        setChat((c) => {
+          const list = c[r.channel];
+          if (!list) return c;
+          return {
+            ...c,
+            [r.channel]: list.map((m) => {
+              if (m.id !== r.messageId) return m;
+              const cur = (m.reactions ?? {})[r.emoji] ?? [];
+              const ids = r.on ? (cur.includes(r.playerId) ? cur : [...cur, r.playerId]) : cur.filter((x) => x !== r.playerId);
+              return { ...m, reactions: { ...(m.reactions ?? {}), [r.emoji]: ids } };
+            }),
+          };
+        });
       } else {
         scheduleRefetch();
       }
@@ -140,7 +173,7 @@ export function useGame(code: string) {
     };
   }, []);
 
-  return { state, status, connected, chat, unread, refetch, loadChannel, markRead, act, host, onEvent, serverOffset };
+  return { state, status, connected, chat, unread, typing, refetch, loadChannel, markRead, act, host, onEvent, serverOffset };
 }
 
 export type GameHook = ReturnType<typeof useGame>;

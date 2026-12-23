@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { stepLabel } from '@traitors/engine';
 import type { ViewerState } from '@traitors/shared';
-import { type GameHook, formatClock } from '@/lib/client';
+import { type GameHook, api, formatClock } from '@/lib/client';
 import { Avatar, Sheet, toast } from './ui';
 
 /**
@@ -14,6 +14,14 @@ export function HostPanel({ s, g, open, onClose }: { s: ViewerState; g: GameHook
   const h = s.host!;
   const [pinFor, setPinFor] = useState<string | null>(null);
   const [pin, setPin] = useState('');
+  const [tableUrl, setTableUrl] = useState<string | null>(null);
+
+  async function makeTableLink() {
+    if (tableUrl && !confirm('Make a new link? The old one stops working.')) return;
+    const r = await api<{ path: string }>(`/api/games/${s.game.code}/table-token`, {});
+    if (!r.ok) return toast(r.error);
+    setTableUrl(`${location.origin}${r.data.path}`);
+  }
   const step = s.game.steps[s.game.stepIndex];
   const next = s.game.steps[s.game.stepIndex + 1];
   const running = s.game.status === 'running' || s.game.status === 'paused';
@@ -26,6 +34,24 @@ export function HostPanel({ s, g, open, onClose }: { s: ViewerState; g: GameHook
 
   return (
     <Sheet open={open} onClose={onClose} title="Host">
+      <div className="mb-3 rounded-xl bg-black/20 p-3 text-sm">
+        <div className="flex items-center justify-between gap-2">
+          <span>
+            Table screen <span className="block text-xs text-muted">Open on a TV or laptop: countdowns, reveals and the roster, public info only.</span>
+          </span>
+          <button className="btn btn-ghost shrink-0 px-3 py-1.5 text-sm" onClick={makeTableLink}>
+            {tableUrl ? 'New link' : 'Get link'}
+          </button>
+        </div>
+        {tableUrl ? (
+          <div className="mt-2 flex gap-2">
+            <input className="input flex-1 text-xs" readOnly value={tableUrl} onFocus={(e) => e.target.select()} aria-label="Table screen link" />
+            <button className="btn btn-gold px-3 text-sm" onClick={() => void navigator.clipboard?.writeText(tableUrl).then(() => toast('Copied'))}>
+              Copy
+            </button>
+          </div>
+        ) : null}
+      </div>
       {running ? (
         <div className="flex flex-col gap-3">
           <div className="rounded-xl bg-black/30 p-3 text-sm">
@@ -80,6 +106,24 @@ export function HostPanel({ s, g, open, onClose }: { s: ViewerState; g: GameHook
             <button className="btn btn-ghost text-sm" onClick={() => run({ type: 'SyncBuzz' }, 'Buzz sent')}>
               Buzz all
             </button>
+          </div>
+          <div className="rounded-xl bg-black/20 p-3">
+            <p className="text-sm">
+              Game clock <span className="text-muted">· every timer runs this much faster</span>
+            </p>
+            <div className="mt-2 grid grid-cols-6 gap-1">
+              {[1, 2, 5, 10, 30, 60].map((x) => (
+                <button
+                  key={x}
+                  disabled={s.game.status !== 'running'}
+                  className={`rounded-lg border py-2 text-sm ${s.game.speed === x ? 'border-gold bg-gold/25 text-gold' : 'border-white/10 bg-black/25'}`}
+                  onClick={() => run({ type: 'HostSetSpeed', speed: x }, x === 1 ? 'Back to real time' : `Clock running ${x}× faster`)}
+                >
+                  {x}×
+                </button>
+              ))}
+            </div>
+            {s.game.speed > 1 ? <p className="mt-1 text-xs text-muted">Everyone sees a {s.game.speed}× badge. Strict schedules switch to relative timings while sped up.</p> : null}
           </div>
           <button
             className="btn btn-ghost text-sm text-blood"

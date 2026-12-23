@@ -8,5 +8,6 @@ export * from './projection';
 export * from './chat';
 export * from './invariants';
 export * from './bots';
-export { MINIGAMES, AVAILABLE_MODULES, getModule } from './minigames/registry';
+export { MINIGAMES, AVAILABLE_MODULES, MISSION_CATALOGUE, getModule } from './minigames/registry';
+export { matchAnswer, normalise } from './minigames/match';
 export type { MiniGameModule, ViewerInfo } from './minigames/types';

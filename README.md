@@ -2,7 +2,21 @@
 
 A mobile-first web app for playing a *Traitors*-style social deduction game with friends, over one evening or several days. The full product spec is in [docs/TRAITORS_SPEC.md](docs/TRAITORS_SPEC.md).
 
-**Status (23 Dec 2026):** M0 and M1 are built. A complete game is playable on phones: lobby, roles, the Vault mission, chat, round table with tie revote, nights, recruitment, the endgame, finale and replay. M2–M4 are not started (see "Not built yet").
+**Status (23 Dec 2026):** M0, M1 and M2 are built. A complete game is playable on phones: lobby, roles, five missions drawn at random, chat with reactions/replies/mentions/typing, round table with tie revote, nights, recruitment, the endgame, finale and replay, plus a table screen, sounds, host clock speed-up, PWA install and web push. M3–M4 are not started (see "Not built yet").
+
+## Missions
+
+Each game draws its missions at random from the pool ticked in the lobby (never the same one twice in a row), and each mission draws fresh questions, avoiding any already used in that game. Upcoming missions stay hidden until they start.
+
+| Mission | What happens | How a traitor sabotages |
+|---|---|---|
+| The Vault | Crack a 4-digit code from everyone's clues | Holds one false clue; wastes guesses |
+| Trivia Relay | General-knowledge quiz; team answer is the most popular pick | One fake "teammate picked C" hint per mission |
+| Atlas Relay | Same, geography questions | Same |
+| Rare Finds | Name things that fit a prompt; rarer answers score more, each counts once per team | Doubles up or gives a near-miss |
+| Coin Pool | Secretly put some of a private 2–5 coin hand into the pool; only totals shown | Skims and blames the deal |
+
+Question banks are in `packages/engine/src/content/` (300 quiz questions, 140 of them geography; 60 rare-answer prompts). Add more in the same format; `pnpm test` checks them.
 
 ## Run it locally
 
@@ -15,7 +29,7 @@ pnpm dev                 # http://localhost:3000
 
 1. Open `/admin`, pick a format, enter your name and PIN, and create the game. Locally no platform key is needed.
 2. To rehearse alone, open `/dev`, enter the game code and press **Fill with 8 bots**. Bots vote, plot and play missions by themselves.
-3. Start the game from the lobby. Use the 👑 button for host controls.
+3. Start the game from the lobby. Use the 👑 button for host controls: Advance, Extend, Pause, Buzz, the **game clock** (1×–60×, for rehearsals or a game running late) and the **table screen** link for a TV.
 4. To see another player's screen, use `/dev` → **Become** in a private window.
 
 Friends on the same Wi-Fi can join at `http://<your-ip>:3000`.
@@ -39,8 +53,9 @@ One web service plus the Postgres plugin, **one replica** (the event bus and tic
 1. Push this repo to GitHub and create a Railway project from it. `railway.json` sets the build, start command and `/healthz` health check.
 2. Add the Postgres plugin and set `DATABASE_URL` on the web service (Railway's reference variable).
 3. Set `PLATFORM_KEY` to a long random string. Leave `DEV_TOOLS` unset on the real game.
-4. Migrations run automatically at boot. To run them by hand: `pnpm db:migrate`.
-5. Before NYE, turn on Railway Postgres backups and take a `pg_dump` the night before.
+4. Optional, for notifications: run `npx web-push generate-vapid-keys` once and set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (`mailto:` you). Players turn notifications on under Rules → This phone. On iPhone they must add the game to the Home Screen first.
+5. Migrations run automatically at boot. To run them by hand: `pnpm db:migrate`.
+6. Before NYE, turn on Railway Postgres backups and take a `pg_dump` the night before.
 
 ## How it is built
 
@@ -67,7 +82,12 @@ apps/web          Next.js 16: thin API routes, mobile UI
 - **Unvoted endgame:** an alive, active player who does not vote counts as not choosing END, so the game continues (bounded by `maxExtraLoops`).
 - **NYE preset day 4** times (game 19:00–20:00, round table 20:00–21:30, endgame by 23:00) are my guess. Change them in the lobby settings or the preset. In host-driven mode you press Advance anyway; deadlines are only a backstop.
 - **Traitor count** is shown publicly (in the lobby and the intro), as in the plan preview.
+- **Host clock speed-up** rescales every running timer and divides later step durations; while sped up, a strict schedule behaves like timed steps. Everyone sees the ⏩ badge.
+- **Mission rounds** lock when everyone on the team has answered, or a majority has and a grace period passes (30 s in a 1-day game, 10 min over several days), so one absent player cannot stall a team.
+- **Coin Pool** deals each player a private hand of 2–5 coins per round (instead of a fixed 0–5), so a low total is deniable.
+- **Push texts are identical for every role** ("Night falls.", "Someone mentioned you in chat."). Recruit offers do not push; the morning push covers them. Sounds and haptics fire only for public events, so a traitor's phone never makes a noise anyone else's doesn't.
+- **Notes** stay on the phone (local storage), not synced to the server.
 
-## Not built yet (M2–M4)
+## Not built yet (M3–M4)
 
-Animations beyond CSS, sound (Howler), web push and PWA install, table screen (`/table/:code`), reactions, replies and typing indicators, Coin Pool and Quiz Relay, decoy missions, cover mode, in-person challenge shell, live plan editor, rematch, admin delete and data purge, rate-limit hardening beyond the basics, and Sentry.
+M3: decoy missions and mission bank, cover mode, in-person challenge shell, live plan editor. M4: rematch, admin delete and data purge, rate-limit hardening beyond the basics, Sentry, soak and restart tests.

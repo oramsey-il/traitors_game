@@ -1,6 +1,6 @@
 import 'server-only';
 import { bus, filterForViewer, visibleEventsSince } from '@traitors/server';
-import type { StoredEvent, Viewer } from '@traitors/shared';
+import { type StoredEvent, type Viewer, canSee } from '@traitors/shared';
 
 export function sseResponse(req: Request, gameId: string, viewer: Viewer, afterSeq: number) {
   const encoder = new TextEncoder();
@@ -31,12 +31,18 @@ export function sseResponse(req: Request, gameId: string, viewer: Viewer, afterS
         if (live) sendEvent(visible[0]!);
         else buffer.push(visible[0]!);
       });
+      // Typing indicators: live only, never stored, filtered by the same audience rules.
+      const unsubEph = bus.subscribeEphemeral(gameId, (sig) => {
+        if (!live || viewer.kind !== 'player' || !canSee(sig.audience, viewer) || sig.payload.playerId === viewer.playerId) return;
+        send(`event: typing\ndata: ${JSON.stringify(sig.payload)}\n\n`);
+      });
       const heartbeat = setInterval(() => send(`: hb ${Date.now()}\n\n`), 20_000);
       const close = () => {
         if (closed) return;
         closed = true;
         clearInterval(heartbeat);
         unsub();
+        unsubEph();
         try {
           controller.close();
         } catch {

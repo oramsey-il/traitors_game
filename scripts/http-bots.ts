@@ -126,9 +126,13 @@ while (Date.now() - t0 < 10 * 60_000) {
     }
     if (step.kind === 'ENDGAME_DECISION' && step.phase === 'voting' && me.publicStatus === 'alive' && !step.myChoice)
       await c.req(`/api/games/${code}/action`, { type: 'CastEndgameVote', choice: Math.random() < 0.8 ? 'END' : 'CONTINUE' });
-    if (step.kind === 'MINIGAME' && step.status === 'active' && Math.random() < 0.2) {
-      const v = step.view as { attemptsLeft: number | null; solved: boolean | null };
-      if (v.attemptsLeft && !v.solved) await c.req(`/api/games/${code}/action`, { type: 'MiniGameAction', action: { type: 'guess', code: String(Math.floor(Math.random() * 10000)).padStart(4, '0') } });
+    if (step.kind === 'MINIGAME' && step.status === 'active' && Math.random() < 0.5) {
+      const act = (action: unknown) => c.req(`/api/games/${code}/action`, { type: 'MiniGameAction', action });
+      const v = step.view as Record<string, any>;
+      if (step.module === 'vault' && v.attemptsLeft && !v.solved) await act({ type: 'guess', code: String(Math.floor(Math.random() * 10000)).padStart(4, '0') });
+      if ((step.module === 'quiz_relay' || step.module === 'atlas_relay') && v.current && v.current.myAnswer === null) await act({ type: 'answer', option: Math.floor(Math.random() * 4) });
+      if (step.module === 'rare_finds' && v.current && !v.current.myAnswer) await act({ type: 'answer', text: pick(['France', 'Spain', 'Mars', 'Red', 'Paris']) });
+      if (step.module === 'coin_pool' && v.current && v.current.myGift === null) await act({ type: 'give', coins: v.current.myHand });
     }
     if (Math.random() < 0.1) await c.req(`/api/games/${code}/chat/public`, { body: `hello from ${me.name}` });
   }

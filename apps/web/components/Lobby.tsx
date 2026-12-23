@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import type { ViewerState } from '@traitors/shared';
-import { stepLabel } from '@traitors/engine';
+import { MISSION_CATALOGUE, stepLabel } from '@traitors/engine';
 import type { GameHook } from '@/lib/client';
 import { Avatar, Card, StatusChip, Title, toast } from './ui';
 
@@ -262,6 +262,36 @@ function Settings({ s, g }: { s: ViewerState; g: GameHook }) {
           ) : null}
         </label>
       </div>
+      <fieldset className="mt-4 text-sm">
+        <legend className="font-display text-lg text-gold">Missions</legend>
+        <p className="text-xs text-muted">Tick the missions you want. With random order on, each game draws a fresh mix and fresh questions.</p>
+        <div className="mt-2 flex flex-col gap-2">
+          {MISSION_CATALOGUE.map((m) => {
+            const pool: string[] = draft.miniGames.pool;
+            const on = pool.includes(m.id);
+            return (
+              <label key={m.id} className="flex items-start gap-2 rounded-lg bg-black/20 p-2">
+                <input
+                  type="checkbox"
+                  className="mt-1"
+                  checked={on}
+                  onChange={(e) => {
+                    const next = e.target.checked ? [...pool, m.id] : pool.filter((x) => x !== m.id);
+                    if (next.length) set(['miniGames', 'pool'], next);
+                  }}
+                />
+                <span>
+                  <b>{m.name}</b>
+                  <span className="block text-xs text-muted">{m.description}</span>
+                </span>
+              </label>
+            );
+          })}
+        </div>
+        <label className="mt-2 flex items-center gap-2">
+          <input type="checkbox" checked={draft.miniGames.shuffle !== false} onChange={(e) => set(['miniGames', 'shuffle'], e.target.checked)} /> Random order (drawn when the game starts)
+        </label>
+      </fieldset>
       {dirty ? (
         <div className="mt-3 flex gap-2">
           <button className="btn btn-gold flex-1" onClick={save}>

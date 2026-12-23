@@ -132,6 +132,10 @@ export interface GameState {
   potLedger: Array<{ delta: number; reason: string; stepIdx: number; at: string }>;
   extraLoops: number;
   gamesOnly: boolean;
+  /** Host clock acceleration: deadlines run this many times faster (1 = real time). */
+  speed?: number;
+  /** Mission content (question and prompt ids) already used in this game. */
+  usedContent?: string[];
   idCounter: number;
   outcome: Outcome | null;
 }

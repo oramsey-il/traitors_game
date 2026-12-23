@@ -55,8 +55,10 @@ export const EVENT_TYPES = {
   STEP_OPENED: 'public',
   STEP_CLOSED: 'public',
   STEP_EXTENDED: 'public',
+  SPEED_CHANGED: 'public',
   ACK_PROGRESS: 'public',
   CHAT_MESSAGE: 'any',
+  CHAT_REACTION: 'any',
   VOTING_OPENED: 'public',
   VOTE_CAST: 'system',
   VOTE_PROGRESS: 'public',
@@ -287,6 +289,8 @@ export interface ViewerState {
     openedAt: string | null;
     closesAt: string | null;
     rehearsal: boolean;
+    /** Host clock acceleration (1 = real time). */
+    speed: number;
     traitorCount: number | null;
     aliveCount: number;
     commitmentHash: string | null;
@@ -352,11 +356,21 @@ export const HostActionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('HostSkip'), stepIndex: z.number().int() }),
   z.object({ type: z.literal('StartReveal') }),
   z.object({ type: z.literal('SyncBuzz') }),
+  z.object({ type: z.literal('HostSetSpeed'), speed: z.union([z.literal(1), z.literal(2), z.literal(5), z.literal(10), z.literal(30), z.literal(60)]) }),
   z.object({ type: z.literal('ResetPin'), playerId: z.string(), pin: PinSchema }),
 ]);
 export type HostAction = z.infer<typeof HostActionSchema>;
 
-export const ChatSendSchema = z.object({ body: z.string().trim().min(1).max(500) });
+export const ChatSendSchema = z.object({ body: z.string().trim().min(1).max(500), replyTo: z.string().max(64).nullish() });
+
+export const REACTION_EMOJIS = ['👍', '😂', '😮', '🤔', '🗡️', '🕯️'] as const;
+export const ChatReactSchema = z.object({ messageId: z.string().max(64), emoji: z.enum(REACTION_EMOJIS), on: z.boolean() });
+
+export interface ChatReplyRef {
+  id: string;
+  senderId: string | null;
+  body: string;
+}
 
 export interface ChatMessageView {
   id: string;
@@ -365,4 +379,13 @@ export interface ChatMessageView {
   body: string;
   createdAt: string;
   seq: number;
+  replyTo?: ChatReplyRef | null;
+  /** emoji -> player ids, in reaction order */
+  reactions?: Record<string, string[]>;
+}
+
+/** Ephemeral (never stored) typing signal, sent only to the channel's readers. */
+export interface TypingSignal {
+  channel: string;
+  playerId: string;
 }

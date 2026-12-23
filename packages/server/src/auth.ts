@@ -1,4 +1,6 @@
 import { getDb, insertSession, playerByName, recordPinFailure, sessionByTokenHash, setPin, touchSession, deleteSession, playerById } from '@traitors/db';
+import { timingSafeEqual } from 'node:crypto';
+import { setTableTokenHash } from '@traitors/db/host-repo';
 import { clock } from './clock';
 import { newToken, sha256, uuidv7, verifyPin, hashPin } from './crypto';
 
@@ -54,4 +56,22 @@ export async function resetPin(gameId: string, playerId: string, pin: string) {
   if (!p || p.gameId !== gameId) return false;
   await setPin(db, playerId, await hashPin(pin));
   return true;
+}
+
+// ---------------------------------------------------------------------------
+// Table screen (section 12.6): a read-only, public-only viewer. The token is
+// random; only its hash is stored, and making a new one revokes the old.
+// ---------------------------------------------------------------------------
+
+export async function createTableToken(gameId: string): Promise<string> {
+  const token = newToken();
+  await setTableTokenHash(await getDb(), gameId, sha256(token));
+  return token;
+}
+
+export function tableTokenOk(storedHash: string | null, token: string | null | undefined): boolean {
+  if (!storedHash || !token || token.length > 100) return false;
+  const a = Buffer.from(sha256(token));
+  const b = Buffer.from(storedHash);
+  return a.length === b.length && timingSafeEqual(a, b);
 }

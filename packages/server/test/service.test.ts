@@ -127,6 +127,74 @@ describe('game through the service', () => {
     if (alive) expect((await svc.sendChat(gameId, f, 'public', 'anyone awake?')).ok).toBe(false);
   });
 
+  it('replies, reactions and typing stay inside the channel audience', async () => {
+    const states = await Promise.all(ids.map((id) => svc.viewerState(gameId, { kind: 'player', playerId: id })));
+    const t = states.find((s) => s!.me!.role === 'traitor')!.me!.id;
+    const f = states.find((s) => s!.me!.role === 'faithful')!.me!.id;
+    const hist = await svc.chatHistory(gameId, t, 'traitors', null);
+    const first = hist.ok ? hist.messages[0]! : null;
+    expect(first).not.toBeNull();
+    expect((await svc.sendChat(gameId, t, 'traitors', 'agreed', first!.id)).ok).toBe(true);
+    // A reply must point into the same channel.
+    expect((await svc.sendChat(gameId, t, 'graveyard', 'x', first!.id)).ok).toBe(false);
+    expect((await svc.reactChat(gameId, t, 'traitors', first!.id, '🗡️', true)).ok).toBe(true);
+    expect((await svc.reactChat(gameId, f, 'traitors', first!.id, '👍', true)).ok).toBe(false);
+    const th = await svc.chatHistory(gameId, t, 'traitors', null);
+    if (!th.ok) throw new Error('history');
+    expect(th.messages.at(-1)!.replyTo?.id).toBe(first!.id);
+    expect(th.messages[0]!.reactions).toEqual({ '🗡️': [t] });
+    const fe = await svc.visibleEventsSince(gameId, { kind: 'player', playerId: f }, 0);
+    expect(fe.some((e) => e.type === 'CHAT_REACTION')).toBe(false);
+
+    const got: Array<{ audience: unknown }> = [];
+    const unsub = svc.bus.subscribeEphemeral(gameId, (sig) => got.push(sig));
+    expect((await svc.typingSignal(gameId, f, 'traitors')).ok).toBe(false);
+    expect((await svc.typingSignal(gameId, t, 'traitors')).ok).toBe(true);
+    unsub();
+    expect(got).toHaveLength(1);
+    const { canSee } = await import('@traitors/shared');
+    const sig = got[0] as { audience: Parameters<typeof canSee>[0] };
+    expect(canSee(sig.audience, { kind: 'player', playerId: f })).toBe(false);
+    expect(canSee(sig.audience, { kind: 'player', playerId: t })).toBe(true);
+    expect(canSee(sig.audience, { kind: 'table' })).toBe(false);
+  });
+
+  it('push texts are generic and mentions reach only readers', () => {
+    const players = [
+      { id: 'a', name: 'Ann' },
+      { id: 'b', name: 'Bob' },
+    ];
+    const ev = (type: string, audience: StoredEvent['audience'], payload: Record<string, unknown>): StoredEvent => ({ type: type as never, audience, payload, seq: 1, createdAt: '' });
+    const notes = svc.notificationsFor(
+      [
+        ev('STEP_OPENED', { kind: 'public' }, { kind: 'NIGHT' }),
+        ev('CHAT_MESSAGE', { kind: 'players', ids: ['a'] }, { senderId: 'a', body: 'hey @bob' }),
+        ev('CHAT_MESSAGE', { kind: 'players', ids: ['a', 'b'] }, { senderId: 'a', body: 'hey @Bob' }),
+        ev('MURDER_RESOLVED', { kind: 'system' }, { victimId: 'b' }),
+      ],
+      players,
+    );
+    expect(notes).toEqual([
+      { body: 'Night falls.', to: null, tag: 'step' },
+      { body: 'Someone mentioned you in chat.', to: ['b'], tag: 'mention' },
+    ]);
+  });
+
+  it('table tokens: only the current token works', async () => {
+    const a = await svc.createTableToken(gameId);
+    const { gameById, getDb } = await import('@traitors/db');
+    const row1 = await gameById(await getDb(), gameId);
+    expect(svc.tableTokenOk(row1!.tableTokenHash, a)).toBe(true);
+    const b = await svc.createTableToken(gameId);
+    const row2 = await gameById(await getDb(), gameId);
+    expect(svc.tableTokenOk(row2!.tableTokenHash, a)).toBe(false);
+    expect(svc.tableTokenOk(row2!.tableTokenHash, b)).toBe(true);
+    expect(svc.tableTokenOk(row2!.tableTokenHash, null)).toBe(false);
+    const view = await svc.viewerState(gameId, { kind: 'table' });
+    expect(view!.me).toBeNull();
+    expect(view!.lair).toBeNull();
+  });
+
   it('bots can play a whole 1-day game to the finale through the service', async () => {
     const res = await svc.createGame({ config: { name: 'Bots', days: 1, rehearsal: { enabled: true, speed: 60 } }, host: { name: 'Host', pin: '1234', avatar: AV } });
     if (!res.ok) throw new Error(res.error);

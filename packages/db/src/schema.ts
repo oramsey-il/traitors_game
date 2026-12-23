@@ -19,6 +19,8 @@ export const games = pgTable('games', {
   seq: bigint('seq', { mode: 'number' }).notNull().default(0),
   hasBots: boolean('has_bots').notNull().default(false),
   rematchOf: text('rematch_of'),
+  /** sha256 of the table-screen token (public-only viewer); null until the host makes one. */
+  tableTokenHash: text('table_token_hash'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
@@ -93,8 +95,40 @@ export const messages = pgTable(
     channel: text('channel').notNull(),
     senderId: text('sender_id'),
     body: text('body').notNull(),
+    replyTo: text('reply_to'),
     seq: bigint('seq', { mode: 'number' }).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('messages_channel_idx').on(t.gameId, t.channel, t.seq)],
+);
+
+export const messageReactions = pgTable(
+  'message_reactions',
+  {
+    messageId: text('message_id')
+      .notNull()
+      .references(() => messages.id, { onDelete: 'cascade' }),
+    gameId: text('game_id')
+      .notNull()
+      .references(() => games.id, { onDelete: 'cascade' }),
+    playerId: text('player_id').notNull(),
+    emoji: text('emoji').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.messageId, t.playerId, t.emoji] }), index('reactions_game_idx').on(t.gameId)],
+);
+
+export const pushSubscriptions = pgTable(
+  'push_subscriptions',
+  {
+    endpoint: text('endpoint').primaryKey(),
+    gameId: text('game_id')
+      .notNull()
+      .references(() => games.id, { onDelete: 'cascade' }),
+    playerId: text('player_id').notNull(),
+    p256dh: text('p256dh').notNull(),
+    auth: text('auth').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('push_game_idx').on(t.gameId)],
 );

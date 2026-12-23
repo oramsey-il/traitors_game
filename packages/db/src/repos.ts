@@ -1,7 +1,7 @@
-import { and, asc, desc, eq, gt, isNotNull, lte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, lte, sql } from 'drizzle-orm';
 import type { Audience, StoredEvent } from '@traitors/shared';
 import type { DbOrTx } from './client';
-import { events, games, messages, players, sessions } from './schema';
+import { events, games, messageReactions, messages, players, pushSubscriptions, sessions } from './schema';
 
 // ---------------------------------------------------------------------------
 // Games (public columns only)
@@ -136,4 +136,62 @@ export async function listMessages(db: DbOrTx, gameId: string, channel: string, 
     : and(eq(messages.gameId, gameId), eq(messages.channel, channel));
   const rows = await db.select().from(messages).where(where).orderBy(desc(messages.seq)).limit(limit);
   return rows.reverse();
+}
+
+// ---------------------------------------------------------------------------
+// Chat extras (M2): replies and reactions
+// ---------------------------------------------------------------------------
+
+export async function getMessage(db: DbOrTx, gameId: string, id: string): Promise<MessageRow | null> {
+  const [row] = await db
+    .select()
+    .from(messages)
+    .where(and(eq(messages.gameId, gameId), eq(messages.id, id)));
+  return row ?? null;
+}
+
+export async function messagesByIds(db: DbOrTx, gameId: string, ids: string[]): Promise<MessageRow[]> {
+  if (!ids.length) return [];
+  return db
+    .select()
+    .from(messages)
+    .where(and(eq(messages.gameId, gameId), inArray(messages.id, ids)));
+}
+
+export async function setReaction(db: DbOrTx, row: { messageId: string; gameId: string; playerId: string; emoji: string }, on: boolean) {
+  if (on) await db.insert(messageReactions).values(row).onConflictDoNothing();
+  else
+    await db
+      .delete(messageReactions)
+      .where(and(eq(messageReactions.messageId, row.messageId), eq(messageReactions.playerId, row.playerId), eq(messageReactions.emoji, row.emoji)));
+}
+
+export async function reactionsFor(db: DbOrTx, messageIds: string[]): Promise<Array<{ messageId: string; playerId: string; emoji: string }>> {
+  if (!messageIds.length) return [];
+  return db
+    .select({ messageId: messageReactions.messageId, playerId: messageReactions.playerId, emoji: messageReactions.emoji })
+    .from(messageReactions)
+    .where(inArray(messageReactions.messageId, messageIds))
+    .orderBy(messageReactions.createdAt);
+}
+
+// ---------------------------------------------------------------------------
+// Web push subscriptions (M2)
+// ---------------------------------------------------------------------------
+
+export type PushSubRow = typeof pushSubscriptions.$inferSelect;
+
+export async function savePushSubscription(db: DbOrTx, row: { endpoint: string; gameId: string; playerId: string; p256dh: string; auth: string }) {
+  await db
+    .insert(pushSubscriptions)
+    .values(row)
+    .onConflictDoUpdate({ target: pushSubscriptions.endpoint, set: { gameId: row.gameId, playerId: row.playerId, p256dh: row.p256dh, auth: row.auth } });
+}
+
+export async function deletePushSubscription(db: DbOrTx, endpoint: string) {
+  await db.delete(pushSubscriptions).where(eq(pushSubscriptions.endpoint, endpoint));
+}
+
+export async function pushSubscriptionsFor(db: DbOrTx, gameId: string): Promise<PushSubRow[]> {
+  return db.select().from(pushSubscriptions).where(eq(pushSubscriptions.gameId, gameId));
 }

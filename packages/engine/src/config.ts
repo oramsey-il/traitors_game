@@ -162,7 +162,9 @@ export const GameConfig = z.object({
   schedule: ScheduleConfig.prefault({}),
   miniGames: z
     .object({
-      pool: z.array(z.string()).default(['vault', 'coin_pool', 'quiz_relay']),
+      pool: z.array(z.string()).default(['vault', 'quiz_relay', 'atlas_relay', 'rare_finds', 'coin_pool']),
+      /** Draw missions at random from the pool when the game starts, for replayability. */
+      shuffle: z.boolean().default(true),
       teamSize: z
         .object({ target: z.number().int().min(1).default(3), min: z.number().int().min(1).default(2) })
         .prefault({}),

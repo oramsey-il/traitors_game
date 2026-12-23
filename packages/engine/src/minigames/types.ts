@@ -20,9 +20,17 @@ export interface SetupCtx {
   rng: Rng;
   now: Date;
   oneDay: boolean;
+  /** Content ids (questions, prompts) already used earlier in this game. */
+  usedContent: string[];
 }
 
 export interface ActionCtx {
+  now: Date;
+  rng: Rng;
+  teams: Team[];
+}
+
+export interface TickCtx {
   now: Date;
   rng: Rng;
   teams: Team[];
@@ -50,6 +58,17 @@ export interface MiniGameModule<S = unknown> {
   handleAction(state: S, viewer: ViewerInfo, action: unknown, ctx: ActionCtx): { state: S; events: ModuleEvent[] } | { error: string };
   isDone(state: S): boolean;
   result(state: S): MiniGameResult;
+  /** Time-based progress (e.g. a question locking after a grace period). Return null when nothing changed. */
+  onTick?(state: S, ctx: TickCtx): { state: S; events: ModuleEvent[] } | null;
+  /** The next instant at which onTick could change anything. */
+  nextWake?(state: S): string | null;
+  /** Content ids this run used, so later missions avoid repeats. */
+  contentIds?(state: S): string[];
   /** Pick a plausible random action (for bots and simulation tests). */
   botAction?(state: S, viewer: ViewerInfo, rng: Rng): unknown | null;
+  /**
+   * Test hook for the non-interference leak test: return a copy with every
+   * secret that `viewerId` must not see randomised.
+   */
+  perturb?(state: S, viewerId: string | null, rng: Rng, teams: Team[]): S;
 }

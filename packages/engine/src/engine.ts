@@ -1,6 +1,7 @@
 import type { Avatar, EngineEvent, EventType, HostAction, PlayerAction } from '@traitors/shared';
 import { type GameConfigT, maxTraitors, parseConfig, traitorCountFor } from './config';
 import { getModule, AVAILABLE_MODULES } from './minigames/registry';
+import { shuffle as shuffleList } from './rng';
 import { partition } from './minigames/teams';
 import type { Participant, ViewerInfo } from './minigames/types';
 import { type PlanStep, assignModules, checkViability, generatePlan, validatePlan } from './plan';
@@ -102,6 +103,8 @@ export function createGame(input: {
     potLedger: [],
     extraLoops: 0,
     gamesOnly: false,
+    speed: 1,
+    usedContent: [],
     idCounter: 0,
     outcome: null,
   };
@@ -282,7 +285,7 @@ function handle(s: GameState, cmd: Command, ctx: Ctx, out: EngineEvent[]) {
       requireHost(a);
       requireRunning(s);
       if (cmd.stepIndex !== s.stepIndex) return; // stale click: idempotent no-op
-      if (s.config.schedule.mode === 'scheduled' && !s.config.rehearsal.enabled)
+      if (s.config.schedule.mode === 'scheduled' && !timing(s).rehearsal.enabled)
         fail('This game runs on a fixed schedule. Use Extend or Skip instead.');
       return hostAdvance(s, ctx, em);
     }
@@ -301,6 +304,11 @@ function handle(s: GameState, cmd: Command, ctx: Ctx, out: EngineEvent[]) {
       const rt = s.roundtable;
       if (currentStep(s)?.kind !== 'ROUNDTABLE' || !rt || rt.phase !== 'awaiting_reveal') fail('There is nothing to reveal yet.');
       return startReveal(s, ctx, em);
+    }
+    case 'HostSetSpeed': {
+      requireHost(a);
+      requireRunning(s);
+      return setSpeed(s, cmd.speed, ctx, em);
     }
     case 'SyncBuzz': {
       requireHost(a);
@@ -415,7 +423,8 @@ function startGame(s: GameState, ctx: Ctx, em: Emitter) {
   );
   s.commitment = { hash: ctx.sha256(canonical + salt), salt, canonical };
   s.traitorCount = t;
-  s.steps = plan.map((p, idx) => ({ ...p, idx, status: 'pending', startedAt: null, endedAt: null }));
+  const missions = s.config.miniGames.shuffle ? shuffleMissions(plan, s.config, ctx) : plan;
+  s.steps = missions.map((p, idx) => ({ ...p, idx, status: 'pending', startedAt: null, endedAt: null }));
   s.status = 'running';
   s.startedAt = ctx.now.toISOString();
   s.startDate = s.config.schedule.startDate ?? localDate(ctx.now, s.config.schedule.timezone);
@@ -448,7 +457,7 @@ function openStep(s: GameState, idx: number, ctx: Ctx, em: Emitter): void {
 
   st.status = 'active';
   st.startedAt = now;
-  const win = computeWindow(s.config, st, ctx.now, s.startDate ?? localDate(ctx.now, s.config.schedule.timezone));
+  const win = computeWindow(timing(s), st, ctx.now, s.startDate ?? localDate(ctx.now, s.config.schedule.timezone));
   s.stepClosesAt = win.closesAt?.toISOString() ?? null;
 
   em.pub('STEP_OPENED', {
@@ -532,7 +541,7 @@ function advance(s: GameState, ctx: Ctx, em: Emitter, mode: 'resolve' | 'skip') 
     if (decision === 'end') return finishByRoles(s, 'endgame', ctx, em);
     if (alivePlayers(s).length <= 2 || s.extraLoops >= s.config.endgame.maxExtraLoops)
       return finishByRoles(s, 'safety_stop', ctx, em);
-    appendLoop(s, st, em);
+    appendLoop(s, st, ctx, em);
   } else {
     closeCurrent(s, ctx, em, mode);
   }
@@ -588,13 +597,59 @@ function shiftTimers(s: GameState, delta: number) {
   for (const o of s.offers) if (o.status === 'pending') o.expiresAt = shift(o.expiresAt);
 }
 
+/** Config as seen by the clock: a host speed-up behaves like rehearsal pacing. */
+function timing(s: GameState): GameConfigT {
+  const speed = s.speed ?? 1;
+  if (speed <= 1) return s.config;
+  const base = s.config.rehearsal.enabled ? s.config.rehearsal.speed : 1;
+  return { ...s.config, rehearsal: { enabled: true, speed: base * speed } };
+}
+
+/** Host clock acceleration: rescale every running timer by old/new speed. */
+function setSpeed(s: GameState, speed: number, ctx: Ctx, em: Emitter) {
+  const old = s.speed ?? 1;
+  if (speed === old) return;
+  const now = ctx.now.getTime();
+  const scale = (iso: string | null) => (iso === null ? null : new Date(now + (Math.max(0, new Date(iso).getTime() - now) * old) / speed).toISOString());
+  s.stepClosesAt = scale(s.stepClosesAt);
+  if (s.roundtable && currentStep(s)?.kind === 'ROUNDTABLE') s.roundtable.votingOpensAt = scale(s.roundtable.votingOpensAt);
+  for (const o of s.offers) if (o.status === 'pending') o.expiresAt = scale(o.expiresAt);
+  s.speed = speed;
+  em.pub('SPEED_CHANGED', { speed, closesAt: s.stepClosesAt });
+}
+
+/**
+ * Random mission draw (miniGames.shuffle): deal from a shuffled bag of the
+ * pool, never the same mission twice in a row. Days the host customised in
+ * planOverrides keep their missions.
+ */
+function shuffleMissions(plan: PlanStep[], config: GameConfigT, ctx: Ctx, last: string | null = null): PlanStep[] {
+  const pool = [...new Set(config.miniGames.pool.filter((m) => AVAILABLE_MODULES.includes(m)))];
+  if (pool.length === 0) return plan;
+  const fixedDays = new Set(Object.keys(config.planOverrides ?? {}).map(Number));
+  let bag: string[] = [];
+  let prev = last;
+  return plan.map((p) => {
+    if (p.kind !== 'MINIGAME' || (fixedDays.has(p.day) && p.module)) {
+      if (p.kind === 'MINIGAME') prev = p.module;
+      return p;
+    }
+    if (bag.length === 0) bag = shuffleList(pool, ctx.rng);
+    let i = bag.findIndex((m) => m !== prev);
+    if (i === -1) i = 0;
+    const module = bag.splice(i, 1)[0]!;
+    prev = module;
+    return { ...p, module };
+  });
+}
+
 function bumpDeadline(s: GameState, ctx: Ctx, ms: number) {
   const min = ctx.now.getTime() + ms;
   const cur = s.stepClosesAt ? new Date(s.stepClosesAt).getTime() : 0;
   if (cur < min) s.stepClosesAt = new Date(min).toISOString();
 }
 
-function appendLoop(s: GameState, after: StepState, em: Emitter) {
+function appendLoop(s: GameState, after: StepState, ctx: Ctx, em: Emitter) {
   const round = after.round !== null ? after.round + 1 : null;
   const minigamesSoFar = s.steps.filter((x) => x.kind === 'MINIGAME').length;
   const base: PlanStep[] = [
@@ -602,7 +657,9 @@ function appendLoop(s: GameState, after: StepState, em: Emitter) {
     { kind: 'ROUNDTABLE', day: after.day, round, module: null, variant: null, recruitNight: false },
     { kind: 'ENDGAME_DECISION', day: after.day, round, module: null, variant: null, recruitNight: false },
   ];
-  const withModules = assignModules(base, s.config.miniGames.pool, AVAILABLE_MODULES, minigamesSoFar);
+  const assigned = assignModules(base, s.config.miniGames.pool, AVAILABLE_MODULES, minigamesSoFar);
+  const lastModule = [...s.steps].reverse().find((x) => x.kind === 'MINIGAME')?.module ?? null;
+  const withModules = s.config.miniGames.shuffle ? shuffleMissions(assigned.map((p) => ({ ...p, module: null })), s.config, ctx, lastModule) : assigned;
   const start = s.steps.length;
   withModules.forEach((p, i) => s.steps.push({ ...p, idx: start + i, status: 'pending', startedAt: null, endedAt: null }));
   s.extraLoops += 1;
@@ -819,7 +876,7 @@ function resolveRound(s: GameState, ctx: Ctx, em: Emitter) {
     const next = newRound(r.round + 1, tied);
     rt.rounds.push(next);
     rt.phase = 'voting';
-    bumpDeadline(s, ctx, revoteMs(s.config));
+    bumpDeadline(s, ctx, revoteMs(timing(s)));
     em.pub('TIE_REVOTE_STARTED', { round: next.round, tiedIds: tied, closesAt: s.stepClosesAt });
     em.pub('VOTING_OPENED', { round: next.round });
     return;
@@ -916,7 +973,7 @@ function openMorning(s: GameState, idx: number, ctx: Ctx, em: Emitter) {
   s.morning = m;
   const victimRole = m.victimId && s.config.voting.revealRoleOnMurder ? roleOf(s, m.victimId) : null;
   em.pub('MORNING_ANNOUNCEMENT', { stepIndex: idx, victimId: m.victimId, role: victimRole });
-  const expires = new Date(ctx.now.getTime() + s.config.recruitment.offerTimeoutMinutes * 60_000).toISOString();
+  const expires = new Date(ctx.now.getTime() + (s.config.recruitment.offerTimeoutMinutes * 60_000) / (s.speed ?? 1)).toISOString();
   for (const o of s.offers) {
     if (o.status === 'pending' && o.nightStepIdx === m.nightStepIdx && o.expiresAt === null) {
       o.expiresAt = expires;
@@ -1030,7 +1087,8 @@ function startMinigame(s: GameState, st: StepState, ctx: Ctx, em: Emitter) {
     ctx.rng,
     () => nextId(s, 't'),
   );
-  const state = mod.setup({ participants, teams, rng: ctx.rng, now: ctx.now, oneDay: s.config.days === 1 });
+  const state = mod.setup({ participants, teams, rng: ctx.rng, now: ctx.now, oneDay: s.config.days === 1, usedContent: s.usedContent ?? [] });
+  if (mod.contentIds) s.usedContent = [...(s.usedContent ?? []), ...mod.contentIds(state)];
   s.minigame = { stepIdx: st.idx, module: mod.id, state, teams, status: 'active', result: null };
   em.pub('MINIGAME_STARTED', { stepIndex: st.idx, module: mod.id, teams: teams.map((t) => ({ id: t.id, name: t.name, memberIds: t.memberIds })) });
 }
@@ -1087,6 +1145,16 @@ function tick(s: GameState, ctx: Ctx, em: Emitter) {
 
   const st = currentStep(s);
   if (!st || st.status !== 'active') return;
+  const mg = s.minigame;
+  if (st.kind === 'MINIGAME' && mg && mg.status === 'active' && mg.stepIdx === st.idx) {
+    const mod = getModule(mg.module);
+    const r = mod.onTick?.(mg.state, { now: ctx.now, rng: ctx.rng, teams: mg.teams });
+    if (r) {
+      mg.state = r.state;
+      for (const e of r.events) em.raw(e);
+      if (mod.isDone(mg.state)) finishMinigame(s, ctx, em);
+    }
+  }
   const due = s.stepClosesAt !== null && now >= new Date(s.stepClosesAt).getTime();
 
   if (st.kind === 'ROUNDTABLE' && s.roundtable) {
@@ -1126,5 +1194,10 @@ export function nextWakeAt(s: GameState): string | null {
     if (s.roundtable.phase === 'revealing' && s.roundtable.revealNextAt) times.push(new Date(s.roundtable.revealNextAt).getTime());
   }
   for (const o of s.offers) if (o.status === 'pending' && o.expiresAt) times.push(new Date(o.expiresAt).getTime());
+  const mg = s.minigame;
+  if (mg && mg.status === 'active' && currentStep(s)?.kind === 'MINIGAME') {
+    const w = getModule(mg.module).nextWake?.(mg.state);
+    if (w) times.push(new Date(w).getTime());
+  }
   return times.length ? new Date(Math.min(...times)).toISOString() : null;
 }

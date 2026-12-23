@@ -27,7 +27,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ code: string; 
   if (!me) return err('Not signed in', 401);
   const body = await parseBody(req, ChatSendSchema);
   if (!body.ok) return body.res;
-  const res = await sendChat(me.game.id, me.playerId, channel, body.data.body);
+  const res = await sendChat(me.game.id, me.playerId, channel, body.data.body, body.data.replyTo ?? null);
   if (!res.ok) return err(res.error, res.status);
   return json({ ok: true });
 }

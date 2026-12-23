@@ -9,6 +9,8 @@ import { JoinForm } from './JoinForm';
 import { Lair } from './Lair';
 import { Lobby } from './Lobby';
 import { Notes, Players } from './Players';
+import { DeviceSettings, useServiceWorker } from './DeviceSettings';
+import { sfx, soundPref } from '@/lib/sound';
 import { RulesText } from './Rules';
 import { StepCard } from './StepCard';
 import { Card, Title, Toaster } from './ui';
@@ -24,11 +26,14 @@ export function GameApp({ code }: { code: string }) {
   const [hostOpen, setHostOpen] = useState(false);
   const [flash, setFlash] = useState(0);
   const now = useNow(g.serverOffset);
+  useServiceWorker();
 
   // Synchronised buzz and big moments: every phone reacts identically (section 12).
   useEffect(
     () =>
       onEvent((e) => {
+        // Sounds only for public moments: every phone in the room plays the same cue.
+        if (soundPref.get()) sfx.forEvent(e.type);
         if (e.type === 'SYNC_BUZZ' || e.type === 'STEP_OPENED' || e.type === 'PLAYER_BANISHED' || e.type === 'MORNING_ANNOUNCEMENT') {
           buzz(e.type === 'SYNC_BUZZ' ? [200, 80, 200] : [80]);
           setFlash((x) => x + 1);
@@ -85,7 +90,10 @@ export function GameApp({ code }: { code: string }) {
           <div className="flex items-center gap-3 text-right">
             {!lobby && s.game.status !== 'finished' ? (
               <div className="text-xs">
-                {remaining !== null ? <p className="font-mono text-base text-parchment">{s.game.paused ? '⏸' : formatRemaining(remaining)}</p> : null}
+                {remaining !== null ? <p className="font-mono text-base text-parchment">
+                    {s.game.speed > 1 && !s.game.paused ? <span className="mr-1 rounded bg-gold/20 px-1 text-xs text-gold">⏩{s.game.speed}×</span> : null}
+                    {s.game.paused ? '⏸' : formatRemaining(remaining)}
+                  </p> : null}
                 <p className="text-muted">
                   {s.game.aliveCount} alive · {s.game.pot} {s.game.potLabel}
                 </p>
@@ -113,10 +121,13 @@ export function GameApp({ code }: { code: string }) {
         {tab === 'players' ? <Players s={s} /> : null}
         {tab === 'notes' ? <Notes s={s} /> : null}
         {tab === 'rules' ? (
-          <Card>
-            <Title>Rules</Title>
-            <RulesText s={s} />
-          </Card>
+          <div className="flex flex-col gap-3">
+            <Card>
+              <Title>Rules</Title>
+              <RulesText s={s} />
+            </Card>
+            <DeviceSettings code={s.game.code} />
+          </div>
         ) : null}
         {tab === 'lair' && s.lair ? <Lair s={s} g={g} /> : null}
       </main>

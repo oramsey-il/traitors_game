@@ -47,7 +47,7 @@ describe('vault module', () => {
   ];
 
   it('gives the saboteur a lie and tells only them', () => {
-    const state = vault.setup({ participants, teams, rng: seededRng(4), now: new Date(), oneDay: true });
+    const state = vault.setup({ participants, teams, rng: seededRng(4), now: new Date(), oneDay: true, usedContent: [] });
     const lies = state.teams.tA!.clues.filter((c) => c.isFalse);
     expect(lies.map((c) => c.holderId)).toEqual(['t1']);
     expect(state.teams.tB!.clues.some((c) => c.isFalse)).toBe(false);
@@ -65,7 +65,7 @@ describe('vault module', () => {
   });
 
   it('guesses: right code solves, wrong codes use attempts and cost the pot', () => {
-    let state = vault.setup({ participants, teams, rng: seededRng(5), now: new Date(), oneDay: true });
+    let state = vault.setup({ participants, teams, rng: seededRng(5), now: new Date(), oneDay: true, usedContent: [] });
     const ctx = { now: new Date(), rng: seededRng(1), teams };
     const wrong = state.teams.tA!.code === '0000' ? '1111' : '0000';
     let res = vault.handleAction(state, participants[0]!, { type: 'guess', code: wrong }, ctx);

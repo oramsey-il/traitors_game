@@ -15,10 +15,11 @@ import {
   nextWakeAt,
   stepLabel,
 } from '@traitors/engine';
-import { type Tx, games, getDb, insertEvents, insertMessage, insertPlayer, setPlayerActive, gameById } from '@traitors/db';
-import { insertState, loadStateLocked, saveState } from '@traitors/db/secrets';
-import type { Avatar, EngineEvent, StoredEvent } from '@traitors/shared';
+import { type Tx, games, getDb, getMessage, insertEvents, insertMessage, insertPlayer, setPlayerActive, setReaction, gameById } from '@traitors/db';
+import { insertState, loadState, loadStateLocked, saveState } from '@traitors/db/secrets';
+import type { Audience, Avatar, ChatReplyRef, EngineEvent, StoredEvent } from '@traitors/shared';
 import { bus } from './bus';
+import { pushForEvents } from './push';
 import { clock } from './clock';
 import { cryptoRng, hashPin, newGameCode, sha256, uuidv7 } from './crypto';
 
@@ -51,7 +52,7 @@ interface Mutation {
   state: GameState;
   events: EngineEvent[];
   /** Chat messages to store; each also becomes a CHAT_MESSAGE event. */
-  messages?: Array<{ channel: string; senderId: string | null; body: string; audienceIds: string[] | 'public' }>;
+  messages?: Array<{ channel: string; senderId: string | null; body: string; audienceIds: string[] | 'public'; replyTo?: ChatReplyRef | null }>;
   before?: (tx: Tx) => Promise<void>;
 }
 
@@ -79,11 +80,11 @@ async function transact(
       for (const msg of allMessages) {
         const id = uuidv7();
         const s = ++seq;
-        await insertMessage(tx, { id, gameId, channel: msg.channel, senderId: msg.senderId, body: msg.body, seq: s, createdAt: now });
+        await insertMessage(tx, { id, gameId, channel: msg.channel, senderId: msg.senderId, body: msg.body, replyTo: msg.replyTo?.id ?? null, seq: s, createdAt: now });
         stored.push({
           type: 'CHAT_MESSAGE',
           audience: msg.audienceIds === 'public' ? { kind: 'public' } : { kind: 'players', ids: msg.audienceIds },
-          payload: { id, channel: msg.channel, senderId: msg.senderId, body: msg.body, createdAt, seq: s },
+          payload: { id, channel: msg.channel, senderId: msg.senderId, body: msg.body, createdAt, seq: s, replyTo: msg.replyTo ?? null, reactions: {} },
           seq: s,
           createdAt,
         });
@@ -107,7 +108,11 @@ async function transact(
         .where(eq(games.id, gameId));
       return { ok: true as const, events: stored, state: m.state };
     });
-    if (res.ok && res.events.length) bus.publish(gameId, res.events);
+    if (res.ok && res.events.length) {
+      bus.publish(gameId, res.events);
+      const st = res.state;
+      if (st) void pushForEvents(gameId, st.name, st.code, res.events, st.players.filter((p) => p.status !== 'removed').map((p) => ({ id: p.id, name: p.name })));
+    }
     return res;
   });
 }
@@ -201,7 +206,15 @@ export async function joinGame(
 
 const chatRate = new Map<string, number[]>();
 
-export async function sendChat(gameId: string, playerId: string, channel: string, body: string) {
+const audienceOf = (readers: string[] | 'public'): Audience => (readers === 'public' ? { kind: 'public' } : { kind: 'players', ids: readers });
+
+export async function sendChat(gameId: string, playerId: string, channel: string, body: string, replyToId?: string | null) {
+  let replyTo: ChatReplyRef | null = null;
+  if (replyToId) {
+    const target = await getMessage(await getDb(), gameId, replyToId);
+    if (!target || target.channel !== channel) return { ok: false as const, error: 'That message is gone.', status: 404 };
+    replyTo = { id: target.id, senderId: target.senderId, body: target.body.slice(0, 120) };
+  }
   const key = `${gameId}:${playerId}`;
   const now = Date.now();
   const recent = (chatRate.get(key) ?? []).filter((t) => now - t < 10_000);
@@ -212,8 +225,37 @@ export async function sendChat(gameId: string, playerId: string, channel: string
   return transact(gameId, (state) => {
     if (!canWrite(state, playerId, channel)) return { ok: false, error: 'You cannot post here right now.', status: 403 };
     const readers = channelReaders(state, channel);
-    return { state, events: [], messages: [{ channel, senderId: playerId, body, audienceIds: readers }] };
+    return { state, events: [], messages: [{ channel, senderId: playerId, body, audienceIds: readers, replyTo }] };
   });
+}
+
+/** Toggle an emoji reaction. Readers of the channel see it live. */
+export async function reactChat(gameId: string, playerId: string, channel: string, messageId: string, emoji: string, on: boolean) {
+  const target = await getMessage(await getDb(), gameId, messageId);
+  if (!target || target.channel !== channel) return { ok: false as const, error: 'That message is gone.', status: 404 };
+  return transact(gameId, (state) => {
+    if (!canWrite(state, playerId, channel)) return { ok: false, error: 'You cannot react here right now.', status: 403 };
+    return {
+      state,
+      events: [{ type: 'CHAT_REACTION', audience: audienceOf(channelReaders(state, channel)), payload: { channel, messageId, emoji, playerId, on } }],
+      before: (tx) => setReaction(tx, { messageId, gameId, playerId, emoji }, on),
+    };
+  });
+}
+
+const typingRate = new Map<string, number>();
+
+/** "X is typing…": ephemeral, never stored, sent only to the channel's readers. */
+export async function typingSignal(gameId: string, playerId: string, channel: string) {
+  const key = `${gameId}:${playerId}:${channel}`;
+  const now = Date.now();
+  if (now - (typingRate.get(key) ?? 0) < 2000) return { ok: true as const };
+  typingRate.set(key, now);
+  const state = await loadState(await getDb(), gameId);
+  if (!state) return { ok: false as const, error: 'Game not found', status: 404 };
+  if (!canWrite(state, playerId, channel)) return { ok: false as const, error: 'Not allowed', status: 403 };
+  bus.publishEphemeral(gameId, { type: 'typing', audience: audienceOf(channelReaders(state, channel)), payload: { channel, playerId } });
+  return { ok: true as const };
 }
 
 // ---------------------------------------------------------------------------

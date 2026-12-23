@@ -10,6 +10,7 @@ import {
   checkInvariants,
   createGame,
   decide,
+  getModule,
   inGame,
   isAlive,
   previewPlan,
@@ -89,6 +90,12 @@ export function perturb(s: GameState, viewerId: string | null, rng: Rng): GameSt
   // 4. Offers to other players.
   p.offers = p.offers.filter((o) => o.targetId === viewerId);
   if (p.morning) p.morning.recruitTargetId = null;
+
+  // 5. Mission secrets (hands, private answers, jams, other teams' live state).
+  if (p.minigame) {
+    const mod = getModule(p.minigame.module);
+    if (mod.perturb) p.minigame.state = mod.perturb(p.minigame.state, viewerId, rng, p.minigame.teams);
+  }
   return p;
 }
 

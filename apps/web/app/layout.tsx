@@ -4,6 +4,8 @@ import './globals.css';
 export const metadata: Metadata = {
   title: 'Traitors',
   description: 'A social deduction game for friends, over an evening or a week.',
+  appleWebApp: { capable: true, title: 'Traitors', statusBarStyle: 'black-translucent' },
+  icons: { icon: '/icon-192.png', apple: '/apple-touch-icon.png' },
 };
 
 export const viewport: Viewport = {
