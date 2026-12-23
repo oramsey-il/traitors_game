@@ -46,15 +46,42 @@ export function addDays(date: string, n: number): string {
 
 type Durational = Exclude<StepKind, 'FINALE'>;
 
+/**
+ * Shortest a step may get when timers are sped up (fast timers or the host's
+ * clock speed-up), so people can still act: pick a victim, vote, play a
+ * mission round. A configured duration shorter than this is kept as it is.
+ */
+const SPEEDUP_FLOOR_MIN: Record<Durational, number> = {
+  INTRO: 0.25,
+  RULES: 0.25,
+  ROLE_REVEAL: 0.5,
+  MINIGAME: 3,
+  ROUNDTABLE: 1.5,
+  NIGHT: 1.5,
+  MORNING: 0.5,
+  ENDGAME_DECISION: 1,
+};
+const REVOTE_FLOOR_MIN = 1;
+
+/** Divide a duration by a speed-up factor, but never below the floor (or the original, if shorter). */
+export function spedUp(minutes: number, speed: number, floorMinutes: number): number {
+  if (speed <= 1) return minutes;
+  return Math.max(minutes / speed, Math.min(minutes, floorMinutes));
+}
+
+export function floorMinutes(kind: StepKind): number {
+  return kind === 'FINALE' ? 0 : SPEEDUP_FLOOR_MIN[kind];
+}
+
 export function relativeMinutes(config: GameConfigT, kind: StepKind): number {
   if (kind === 'FINALE') return 24 * 60;
   const base = config.schedule.relative.durations[kind as Durational];
-  return config.rehearsal.enabled ? base / config.rehearsal.speed : base;
+  return config.rehearsal.enabled ? spedUp(base, config.rehearsal.speed, floorMinutes(kind)) : base;
 }
 
 export function revoteMs(config: GameConfigT): number {
   const m = config.schedule.revoteMinutes;
-  return (config.rehearsal.enabled ? m / config.rehearsal.speed : m) * MIN;
+  return (config.rehearsal.enabled ? spedUp(m, config.rehearsal.speed, REVOTE_FLOOR_MIN) : m) * MIN;
 }
 
 export function effectiveMode(config: GameConfigT): GameConfigT['schedule']['mode'] {

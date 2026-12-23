@@ -8,7 +8,7 @@ import { RulesText } from './Rules';
 import { Avatar, Card, PlayerPicker, RoleBadge, Title, toast } from './ui';
 import { MissionBody } from './Missions';
 
-export function StepCard({ s, g, openChannel }: { s: ViewerState; g: GameHook; openChannel: (id: string) => void }) {
+export function StepCard({ s, g, openChannel, openDiary }: { s: ViewerState; g: GameHook; openChannel: (id: string) => void; openDiary: () => void }) {
   const step = s.step;
   if (!step) return <Card>Loading…</Card>;
   return (
@@ -59,7 +59,7 @@ export function StepCard({ s, g, openChannel }: { s: ViewerState; g: GameHook; o
           case 'ROUNDTABLE':
             return <Roundtable s={s} rt={step} g={g} />;
           case 'NIGHT':
-            return <Night s={s} />;
+            return <Night s={s} openDiary={openDiary} />;
           case 'MORNING':
             return <Morning s={s} m={step} />;
           case 'ENDGAME_DECISION':
@@ -259,13 +259,21 @@ function Tally({ s, votes }: { s: ViewerState; votes: Array<{ targetId: string |
   );
 }
 
-/** Every phone shows the same night screen (section 8.4). Traitor controls live in the Diary tab. */
-function Night({ s }: { s: ViewerState }) {
+/**
+ * Every phone shows the same night screen (section 8.4), including the Diary
+ * button: traitors pick the murder there, everyone else notes a hunch.
+ */
+function Night({ s, openDiary }: { s: ViewerState; openDiary: () => void }) {
   return (
     <section className="card flex min-h-[50dvh] flex-col items-center justify-center bg-gradient-to-b from-[#0b1020] to-[#05060a] p-6 text-center">
       <span className="text-6xl">🌙</span>
       <p className="font-display mt-4 text-3xl">Night falls</p>
       <p className="mt-2 max-w-xs text-sm text-muted">The castle sleeps. The round table is silent until morning. Somewhere, the traitors are deciding.</p>
+      {s.me?.publicStatus === 'alive' ? (
+        <button className="btn btn-ghost mt-6" onClick={openDiary}>
+          📔 Open your diary
+        </button>
+      ) : null}
       <p className="mt-6 text-xs text-muted">{s.game.oneDay ? 'Dawn comes in a few minutes.' : 'The morning letter arrives at breakfast.'}</p>
     </section>
   );

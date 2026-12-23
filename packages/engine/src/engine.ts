@@ -7,7 +7,7 @@ import { partition } from './minigames/teams';
 import type { Participant, ViewerInfo } from './minigames/types';
 import { type PlanStep, assignModules, checkViability, generatePlan, validatePlan } from './plan';
 import { type Rng, pick, randomHex, shuffle } from './rng';
-import { computeWindow, localDate, revoteMs } from './schedule';
+import { computeWindow, floorMinutes, localDate, revoteMs, spedUp } from './schedule';
 import {
   type GameState,
   type PlayerState,
@@ -734,7 +734,13 @@ function setSpeed(s: GameState, speed: number, ctx: Ctx, em: Emitter) {
   if (speed === old) return;
   const now = ctx.now.getTime();
   const scale = (iso: string | null) => (iso === null ? null : new Date(now + (Math.max(0, new Date(iso).getTime() - now) * old) / speed).toISOString());
-  s.stepClosesAt = scale(s.stepClosesAt);
+  // The running step keeps at least its floor, so speeding up mid-night never ends it before traitors can pick.
+  const kind = currentStep(s)?.kind;
+  if (s.stepClosesAt && kind && speed > old) {
+    const left = Math.max(0, new Date(s.stepClosesAt).getTime() - now);
+    const ms = spedUp(left / 60_000, speed / old, floorMinutes(kind)) * 60_000;
+    s.stepClosesAt = new Date(now + ms).toISOString();
+  } else s.stepClosesAt = scale(s.stepClosesAt);
   if (s.roundtable && currentStep(s)?.kind === 'ROUNDTABLE') s.roundtable.votingOpensAt = scale(s.roundtable.votingOpensAt);
   for (const o of s.offers) if (o.status === 'pending') o.expiresAt = scale(o.expiresAt);
   s.speed = speed;

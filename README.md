@@ -97,6 +97,8 @@ apps/web          Next.js 16: thin API routes, mobile UI
 - **Unvoted endgame:** an alive, active player who does not vote counts as not choosing END, so the game continues (bounded by `maxExtraLoops`).
 - **NYE preset day 4** times (game 19:00–20:00, round table 20:00–21:30, endgame by 23:00) are my guess. Change them in the lobby settings or the preset. In host-driven mode you press Advance anyway; deadlines are only a backstop.
 - **Traitor count** is shown publicly (in the lobby and the intro), as in the plan preview.
+- **Fast timers floor:** the lobby's "Fast timers" option (formerly "Rehearsal mode") and the host clock speed-up never shorten a night or vote below 1½ minutes, a mission below 3 minutes or a revote below 1 minute. At ×30 a night used to last 12 seconds, too short for traitors to pick. Leave fast timers off for real games, including the dress rehearsal.
+- **Bot traitors** copy a human traitor's murder pick, so one person can play traitor with bots.
 - **Host clock speed-up** rescales every running timer and divides later step durations; while sped up, a strict schedule behaves like timed steps. Everyone sees the ⏩ badge.
 - **Mission rounds** lock when everyone on the team has answered, or a majority has and a grace period passes (30 s in a 1-day game, 10 min over several days), so one absent player cannot stall a team.
 - **Coin Pool** deals each player a private hand of 2–5 coins per round (instead of a fixed 0–5), so a low total is deniable.

@@ -112,13 +112,13 @@ export function GameApp({ code }: { code: string }) {
             ) : null}
           </div>
         </div>
-        {s.game.rehearsal ? <p className="mt-1 rounded bg-amber-700/40 px-2 text-center text-xs tracking-widest">REHEARSAL</p> : null}
+        {s.game.rehearsal ? <p className="mt-1 rounded bg-amber-700/40 px-2 text-center text-xs tracking-widest">FAST TIMERS</p> : null}
         {!g.connected ? <p className="mt-1 text-center text-[11px] text-muted">Reconnecting…</p> : null}
       </header>
 
       <main className="flex-1 px-4 pb-28 pt-4">
         {tab === 'game' && !lobby && latestMission && !latestMission.done ? <SecretMissionCard m={latestMission} g={g} /> : null}
-        {tab === 'game' ? lobby ? <Lobby s={s} g={g} /> : <StepCard s={s} g={g} openChannel={(id) => { setChannel(id); setTab('chat'); }} /> : null}
+        {tab === 'game' ? lobby ? <Lobby s={s} g={g} /> : <StepCard s={s} g={g} openChannel={(id) => { setChannel(id); setTab('chat'); }} openDiary={() => setTab('diary')} /> : null}
         {tab === 'chat' ? (
           <div className="flex flex-col gap-2">
             <ChannelTabs channels={chatChannels} active={chatChannels.some((c) => c.id === channel) ? channel : 'public'} onPick={setChannel} unread={g.unread} />

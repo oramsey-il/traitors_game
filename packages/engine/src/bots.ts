@@ -49,7 +49,13 @@ export function botCommand(s: GameState, botId: string, rng: Rng): Command | nul
       for (const kind of ['murder', 'recruit'] as const) {
         if (kind === 'recruit' && !s.night.recruitEnabled) continue;
         const mine = s.night.picks[kind][botId];
-        const partnerPick = partners.map((id) => s.night!.picks[kind][id]).find((x) => x);
+        // Follow a human partner's pick first, so a person playing traitor with bots leads the murder.
+        const humanPick = partners.filter((id) => !player(s, id)?.isBot).map((id) => s.night!.picks[kind][id]).find((x) => x);
+        const partnerPick = humanPick ?? partners.map((id) => s.night!.picks[kind][id]).find((x) => x);
+        if (humanPick) {
+          if (mine === humanPick) continue;
+          return { type: 'SubmitNightPick', actorId: botId, kind, targetId: humanPick };
+        }
         if (mine && (!partnerPick || partnerPick === mine)) continue;
         const target = partnerPick && rng.int(5) !== 0 ? partnerPick : pick(faithful, rng);
         if (target === mine) continue;

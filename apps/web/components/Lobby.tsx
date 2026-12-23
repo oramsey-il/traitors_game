@@ -251,10 +251,10 @@ function Settings({ s, g }: { s: ViewerState; g: GameHook }) {
           </label>
         ) : null}
         <label className="col-span-2 flex items-center gap-2">
-          <input type="checkbox" checked={!!draft.rehearsal.enabled} onChange={(e) => set(['rehearsal', 'enabled'], e.target.checked)} /> Rehearsal mode (fast timers)
+          <input type="checkbox" checked={!!draft.rehearsal.enabled} onChange={(e) => set(['rehearsal', 'enabled'], e.target.checked)} /> Fast timers (for trying it out alone with bots)
           {draft.rehearsal.enabled ? (
             <select className="input ml-2 w-28" value={draft.rehearsal.speed} onChange={(e) => set(['rehearsal', 'speed'], Number(e.target.value))}>
-              {[1, 5, 10, 30, 60].map((n) => (
+              {[2, 5, 10, 30].map((n) => (
                 <option key={n} value={n}>
                   ×{n}
                 </option>
@@ -262,6 +262,11 @@ function Settings({ s, g }: { s: ViewerState; g: GameHook }) {
             </select>
           ) : null}
         </label>
+        {draft.rehearsal.enabled ? (
+          <p className="col-span-2 -mt-1 text-xs text-amber-300">
+            Leave this off for real games, including the dress rehearsal. Even sped up, nights and votes last at least 1½ minutes and missions 3.
+          </p>
+        ) : null}
       </div>
       <fieldset className="mt-4 text-sm">
         <legend className="font-display text-lg text-gold">Missions</legend>
