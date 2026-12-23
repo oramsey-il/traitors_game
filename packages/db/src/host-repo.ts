@@ -16,3 +16,11 @@ export async function playerExists(db: DbOrTx, gameId: string, playerId: string)
     .where(and(eq(players.gameId, gameId), eq(players.id, playerId)));
   return rows.length > 0;
 }
+
+export async function isHostPlayer(db: DbOrTx, gameId: string, playerId: string): Promise<boolean> {
+  const rows = await db
+    .select({ isHost: players.isHost })
+    .from(players)
+    .where(and(eq(players.gameId, gameId), eq(players.id, playerId)));
+  return rows[0]?.isHost === true;
+}

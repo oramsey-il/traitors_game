@@ -1,0 +1,404 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import type { EndgameView, MorningView, PublicPlayer, RoundtableView, ViewerState } from '@traitors/shared';
+import { type GameHook, buzz, formatClock, formatRemaining, useNow } from '@/lib/client';
+import { RoleCard } from './RoleCard';
+import { RulesText } from './Rules';
+import { Avatar, Card, PlayerPicker, RoleBadge, Title, toast } from './ui';
+import { Vault } from './Vault';
+
+export function StepCard({ s, g, openChannel }: { s: ViewerState; g: GameHook; openChannel: (id: string) => void }) {
+  const step = s.step;
+  if (!step) return <Card>Loading…</Card>;
+  return (
+    <div className="flex flex-col gap-4">
+      {s.me?.pendingOffer ? <OfferCard s={s} g={g} /> : null}
+      {s.me?.isGhost && s.game.status !== 'finished' ? <GhostBanner s={s} /> : null}
+      {(() => {
+        switch (step.kind) {
+          case 'INTRO':
+            return (
+              <Card>
+                <Title sub={s.game.oneDay ? 'One evening. Trust no one.' : `${s.game.steps.filter((x) => x.kind !== 'FINALE').at(-1)?.day ?? ''} days. Trust no one.`}>Welcome to {s.game.name}</Title>
+                <p className="leading-relaxed">
+                  Among you are <b>{s.game.traitorCount}</b> traitor{s.game.traitorCount === 1 ? '' : 's'}. Each night they choose someone to murder. Each day, the Faithful gather
+                  at the round table to banish who they suspect. Win missions to grow the pot. If the traitors survive to the end, they take it all.
+                </p>
+                <AckButton s={s} g={g} label="I’m ready" kind="INTRO" />
+              </Card>
+            );
+          case 'RULES':
+            return (
+              <Card>
+                <Title>The rules</Title>
+                <RulesText s={s} />
+                <AckButton s={s} g={g} label="I understand" kind="RULES" />
+              </Card>
+            );
+          case 'ROLE_REVEAL':
+            return (
+              <Card>
+                <Title sub="Make sure nobody can see your screen.">Your role</Title>
+                <RoleCard s={s} />
+                <AckButton s={s} g={g} label="I’ve seen my role" kind="ROLE_REVEAL" />
+              </Card>
+            );
+          case 'MINIGAME':
+            return (
+              <Card>
+                <Title sub={step.description}>{step.name}</Title>
+                {step.module === 'vault' ? <Vault s={s} step={step} g={g} openTeamChat={() => step.myTeamId && openChannel(`team:${step.myTeamId}`)} /> : <p>Unknown mission.</p>}
+                {step.result ? (
+                  <p className="mt-3 rounded-lg bg-black/30 p-3 text-center">
+                    Mission over. The pot {step.result.potDelta >= 0 ? 'grew by' : 'lost'} <b>{Math.abs(step.result.potDelta)}</b> {s.game.potLabel}.
+                  </p>
+                ) : null}
+              </Card>
+            );
+          case 'ROUNDTABLE':
+            return <Roundtable s={s} rt={step} g={g} />;
+          case 'NIGHT':
+            return <Night s={s} />;
+          case 'MORNING':
+            return <Morning s={s} m={step} />;
+          case 'ENDGAME_DECISION':
+            return <Endgame s={s} eg={step} g={g} />;
+          case 'FINALE':
+            return <Finale s={s} />;
+        }
+      })()}
+    </div>
+  );
+}
+
+function AckButton({ s, g, label, kind }: { s: ViewerState; g: GameHook; label: string; kind: string }) {
+  const step = s.step;
+  if (!step || step.kind !== kind || !('acked' in step)) return null;
+  return (
+    <div className="mt-4 flex items-center justify-between gap-3">
+      <span className="text-sm text-muted">
+        {step.ackCount}/{step.total} ready
+      </span>
+      <button
+        className={`btn ${step.acked ? 'btn-ghost' : 'btn-gold'}`}
+        disabled={step.acked}
+        onClick={async () => {
+          const r = await g.act({ type: 'Ack', stepIndex: s.game.stepIndex });
+          if (!r.ok) toast(r.error);
+        }}
+      >
+        {step.acked ? '✓ Done' : label}
+      </button>
+    </div>
+  );
+}
+
+function GhostBanner({ s }: { s: ViewerState }) {
+  return (
+    <div className="rounded-xl border border-edge bg-black/40 p-3 text-sm">
+      👻 You are a ghost ({s.me?.publicStatus}). Keep playing missions and talk in the graveyard, but please don’t reveal what you know to the living.
+    </div>
+  );
+}
+
+function OfferCard({ s, g }: { s: ViewerState; g: GameHook }) {
+  const offer = s.me!.pendingOffer!;
+  const now = useNow(g.serverOffset);
+  const left = now ? new Date(offer.expiresAt).getTime() - now : 0;
+  async function respond(accept: boolean) {
+    if (!confirm(accept ? 'Join the traitors? This cannot be undone.' : 'Refuse the offer?')) return;
+    const r = await g.act({ type: 'RespondRecruitOffer', offerId: offer.id, accept });
+    if (!r.ok) toast(r.error);
+  }
+  return (
+    <section className="card border-traitor/60 p-4 rise">
+      <p className="text-xs uppercase tracking-[0.3em] text-traitor">A sealed letter</p>
+      <p className="font-display mt-1 text-2xl">The traitors want you.</p>
+      <p className="mt-2 text-sm text-muted">Join them and win with them, or refuse. Nobody else will know. {now ? formatRemaining(left) : '…'} to decide; silence means no.</p>
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <button className="btn btn-blood" onClick={() => respond(true)}>
+          Join the traitors
+        </button>
+        <button className="btn btn-ghost" onClick={() => respond(false)}>
+          Refuse
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function Roundtable({ s, rt, g }: { s: ViewerState; rt: RoundtableView; g: GameHook }) {
+  const byId = (id: string | null) => (id ? s.players.find((p) => p.id === id) : undefined);
+  const current = rt.rounds[rt.rounds.length - 1]!;
+  const me = s.me;
+  const canVote = !!me && me.publicStatus === 'alive' && rt.phase === 'voting';
+  const candidates = s.players.filter(
+    (p) => p.publicStatus === 'alive' && p.id !== me?.id && (!current.allowedTargets || current.allowedTargets.includes(p.id)),
+  );
+
+  useEffect(() => {
+    if (rt.phase === 'revealing') buzz(40);
+  }, [current.revealed.length, rt.phase]);
+
+  async function vote(targetId: string) {
+    const r = await g.act({ type: 'CastVote', round: current.round, targetId });
+    if (!r.ok) toast(r.error);
+    else buzz(30);
+  }
+
+  const voted = current.votedIds.map((id) => byId(id)).filter(Boolean) as PublicPlayer[];
+
+  return (
+    <Card>
+      <Title
+        sub={
+          rt.phase === 'debate'
+            ? `Talk it through in the chat. Voting opens ${formatClock(rt.votingOpensAt)}.`
+            : rt.phase === 'voting'
+              ? current.allowedTargets
+                ? 'A tie! Vote again, for one of the tied players only.'
+                : 'Choose who to banish. You can change your vote until voting closes.'
+              : rt.phase === 'awaiting_reveal'
+                ? 'Voting has closed. The host will reveal the votes.'
+                : rt.phase === 'revealing'
+                  ? 'The votes are being read out…'
+                  : undefined
+        }
+      >
+        Round table{current.round > 1 ? ` · revote` : ''}
+      </Title>
+
+      {rt.phase === 'voting' && canVote ? <PlayerPicker players={candidates} selected={rt.myVote} onPick={vote} /> : null}
+      {rt.phase === 'voting' && me && me.publicStatus !== 'alive' ? <p className="text-sm text-muted">Ghosts watch the round table but cannot vote.</p> : null}
+
+      {(rt.phase === 'voting' || rt.phase === 'awaiting_reveal') && (
+        <div className="mt-4">
+          <p className="text-sm text-muted">
+            {current.votedIds.length}/{rt.eligibleVoterIds.length} have voted
+          </p>
+          <div className="mt-1 flex flex-wrap gap-1">
+            {voted.map((p) => (
+              <Avatar key={p.id} p={p} size={26} />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {rt.rounds.map((r) =>
+        r.revealed.length || (rt.phase === 'revealing' && r === current) ? (
+          <div key={r.round} className="mt-4">
+            {rt.rounds.length > 1 ? <p className="mb-1 text-xs uppercase tracking-widest text-muted">{r.round === 1 ? 'First vote' : 'Revote'}</p> : null}
+            <ul className="flex flex-col gap-1.5">
+              {r.revealed.map((v, i) => {
+                const voter = byId(v.voterId);
+                const target = byId(v.targetId);
+                return (
+                  <li key={i} className="flip-in flex items-center gap-2 rounded-lg bg-black/25 px-2 py-1.5">
+                    {voter ? <Avatar p={voter} size={26} /> : null}
+                    <span className="text-sm">{voter?.name}</span>
+                    <span className="mx-1 text-muted">→</span>
+                    {target ? <Avatar p={target} size={26} /> : null}
+                    <span className="font-display text-lg">{target?.name ?? 'abstained'}</span>
+                  </li>
+                );
+              })}
+              {r === current && rt.phase === 'revealing' && r.revealTotal !== null && r.revealed.length < r.revealTotal ? (
+                <li className="animate-pulse rounded-lg bg-black/15 px-2 py-2 text-sm text-muted">
+                  Vote {r.revealed.length + 1} of {r.revealTotal}…
+                </li>
+              ) : null}
+            </ul>
+            <Tally s={s} votes={r.revealed} />
+            {r.tiedIds && r.tiedIds.length > 1 ? <p className="mt-2 text-sm text-gold">Tied: {r.tiedIds.map((id) => byId(id)?.name).join(', ')}</p> : null}
+          </div>
+        ) : null,
+      )}
+
+      {rt.outcome ? (
+        <div className="rise mt-5 rounded-xl border border-gold/40 bg-black/40 p-4 text-center">
+          {rt.outcome.banishedId ? (
+            <>
+              <div className="flex justify-center">{byId(rt.outcome.banishedId) ? <Avatar p={byId(rt.outcome.banishedId)!} size={64} /> : null}</div>
+              <p className="font-display mt-2 text-2xl">{byId(rt.outcome.banishedId)?.name} is banished.</p>
+              {rt.outcome.method === 'random' ? <p className="text-sm text-muted">The tie was settled by fate.</p> : null}
+              {rt.outcome.role ? (
+                <p className="font-display mt-2 text-xl">
+                  They were{' '}
+                  <span className={rt.outcome.role === 'traitor' ? 'text-traitor' : 'text-faithful'}>{rt.outcome.role === 'traitor' ? 'a TRAITOR' : 'FAITHFUL'}</span>.
+                </p>
+              ) : null}
+            </>
+          ) : (
+            <p className="font-display text-xl">Nobody was banished.</p>
+          )}
+        </div>
+      ) : null}
+    </Card>
+  );
+}
+
+function Tally({ s, votes }: { s: ViewerState; votes: Array<{ targetId: string | null }> }) {
+  const counts = new Map<string, number>();
+  for (const v of votes) if (v.targetId) counts.set(v.targetId, (counts.get(v.targetId) ?? 0) + 1);
+  const max = Math.max(1, ...counts.values());
+  const rows = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  if (!rows.length) return null;
+  return (
+    <div className="mt-3 flex flex-col gap-1">
+      {rows.map(([id, n]) => (
+        <div key={id} className="flex items-center gap-2 text-sm">
+          <span className="w-24 truncate">{s.players.find((p) => p.id === id)?.name}</span>
+          <div className="h-3 flex-1 rounded bg-black/40">
+            <div className="h-3 rounded bg-gold transition-all duration-500" style={{ width: `${(n / max) * 100}%` }} />
+          </div>
+          <span className="w-5 text-right">{n}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Every phone shows the same night screen (section 8.4). Traitor controls live in the Lair tab. */
+function Night({ s }: { s: ViewerState }) {
+  return (
+    <section className="card flex min-h-[50dvh] flex-col items-center justify-center bg-gradient-to-b from-[#0b1020] to-[#05060a] p-6 text-center">
+      <span className="text-6xl">🌙</span>
+      <p className="font-display mt-4 text-3xl">Night falls</p>
+      <p className="mt-2 max-w-xs text-sm text-muted">The castle sleeps. The round table is silent until morning. Somewhere, the traitors are deciding.</p>
+      <p className="mt-6 text-xs text-muted">{s.game.oneDay ? 'Dawn comes in a few minutes.' : 'The morning letter arrives at breakfast.'}</p>
+    </section>
+  );
+}
+
+function Morning({ s, m }: { s: ViewerState; m: MorningView }) {
+  const key = `opened:${s.game.code}:${s.game.stepIndex}`;
+  const [opened, setOpened] = useState(false);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- browser storage is only readable after hydration
+  useEffect(() => setOpened(sessionStorage.getItem(key) === '1'), [key]);
+  const victim = m.victimId ? s.players.find((p) => p.id === m.victimId) : undefined;
+  const isMe = m.victimId && m.victimId === s.me?.id;
+  return (
+    <Card>
+      <Title>{m.variant === 'dawn' ? 'Dawn' : 'Good morning'}</Title>
+      {!opened ? (
+        <button
+          className="flex h-56 w-full flex-col items-center justify-center rounded-2xl border border-gold/40 bg-gradient-to-b from-[#3a2c1a] to-[#1d150d]"
+          onClick={() => {
+            sessionStorage.setItem(key, '1');
+            setOpened(true);
+            buzz([60, 40, 60]);
+          }}
+        >
+          <span className="text-6xl">✉️</span>
+          <span className="font-display mt-2 text-xl text-gold">Tap to open the letter</span>
+        </button>
+      ) : (
+        <div className="flip-in rounded-2xl bg-parchment p-5 text-center text-stone-900">
+          {victim ? (
+            <>
+              <div className="flex justify-center">
+                <Avatar p={victim} size={64} dim />
+              </div>
+              <p className="font-display mt-3 text-2xl">{isMe ? 'You were murdered in the night.' : `${victim.name} was murdered in the night.`}</p>
+              {victim.revealedRole ? (
+                <p className="mt-1">
+                  They were <RoleBadge role={victim.revealedRole} />
+                </p>
+              ) : null}
+              {isMe ? <p className="mt-2 text-sm">You can still play missions and talk in the graveyard.</p> : null}
+            </>
+          ) : (
+            <p className="font-display text-2xl">The night passed quietly. Everyone woke up.</p>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function Endgame({ s, eg, g }: { s: ViewerState; eg: EndgameView; g: GameHook }) {
+  const alive = s.me?.publicStatus === 'alive';
+  async function choose(choice: 'END' | 'CONTINUE') {
+    const r = await g.act({ type: 'CastEndgameVote', choice });
+    if (!r.ok) toast(r.error);
+  }
+  return (
+    <Card>
+      <Title sub="If every one of you votes END, the game ends now. If even one votes to continue, there will be another mission and another banishment.">
+        The endgame
+      </Title>
+      {eg.phase === 'voting' ? (
+        alive ? (
+          <div className="grid grid-cols-2 gap-3">
+            <button className={`btn h-28 text-xl ${eg.myChoice === 'END' ? 'btn-gold' : 'btn-ghost'}`} onClick={() => choose('END')}>
+              End the game
+            </button>
+            <button className={`btn h-28 text-xl ${eg.myChoice === 'CONTINUE' ? 'btn-blood' : 'btn-ghost'}`} onClick={() => choose('CONTINUE')}>
+              Banish again
+            </button>
+          </div>
+        ) : (
+          <p className="text-sm text-muted">Only the living decide.</p>
+        )
+      ) : null}
+      <p className="mt-3 text-sm text-muted">
+        {eg.votedIds.length}/{eg.eligibleVoterIds.length} have decided
+      </p>
+      {eg.result ? (
+        <div className="rise mt-4 rounded-xl bg-black/40 p-4 text-center">
+          <p className="font-display text-2xl">{eg.result.decision === 'end' ? 'Unanimous. The game ends.' : 'Not unanimous. The game goes on.'}</p>
+          <p className="mt-1 text-sm text-muted">
+            {eg.result.end} for ending · {eg.result.cont} to continue
+          </p>
+        </div>
+      ) : null}
+    </Card>
+  );
+}
+
+function Finale({ s }: { s: ViewerState }) {
+  const o = s.outcome;
+  if (!o) return null;
+  const sorted = [...s.players].filter((p) => o.roles[p.id]).sort((a, b) => (o.roles[a.id]!.role === 'traitor' ? -1 : 1) - (o.roles[b.id]!.role === 'traitor' ? -1 : 1));
+  const total = Object.values(o.payouts).reduce((a, b) => a + b, 0);
+  return (
+    <div className="flex flex-col gap-4">
+      <section className={`card rise p-6 text-center ${o.winner === 'traitors' ? 'border-traitor/70' : 'border-faithful/70'}`}>
+        <p className="text-xs uppercase tracking-[0.4em] text-muted">The game is over</p>
+        <p className={`font-display mt-2 text-4xl ${o.winner === 'traitors' ? 'text-traitor' : 'text-faithful'}`}>{o.winner === 'traitors' ? 'The Traitors win' : 'The Faithful win'}</p>
+        <p className="mt-2 text-sm text-muted">
+          Pot: {total} {s.game.potLabel}
+        </p>
+      </section>
+      <Card>
+        <Title>Who was who</Title>
+        <ul className="flex flex-col gap-2">
+          {sorted.map((p) => {
+            const r = o.roles[p.id]!;
+            return (
+              <li key={p.id} className="flex items-center gap-2">
+                <Avatar p={p} size={32} dim={p.publicStatus !== 'alive'} />
+                <span className="flex-1">
+                  {p.name}
+                  <span className="ml-1 text-xs text-muted">{p.publicStatus !== 'alive' ? p.publicStatus : ''}</span>
+                </span>
+                {r.recruitedAtStep !== null ? <span className="text-xs text-muted">recruited</span> : null}
+                <RoleBadge role={r.role} />
+                {o.payouts[p.id] ? <span className="w-14 text-right text-sm text-gold">+{o.payouts[p.id]}</span> : <span className="w-14" />}
+              </li>
+            );
+          })}
+        </ul>
+        {o.commitment ? (
+          <p className="mt-4 break-all text-xs text-muted">
+            Roles were sealed at the start with hash {o.commitment.hash.slice(0, 16)}… {o.commitment.verified ? '✓ verified: nobody changed them.' : '✗ could not verify.'}
+          </p>
+        ) : null}
+      </Card>
+      <a href={`/g/${s.game.code}/replay`} className="btn btn-ghost text-center">
+        See the full story (replay)
+      </a>
+    </div>
+  );
+}

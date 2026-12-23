@@ -227,7 +227,7 @@ export const vault: MiniGameModule<VaultState> = {
       codeLength: state.codeLength,
       teamId: team.id,
       myClues: mine.map((c) => clueText(c.clue)),
-      sabotageNote: holdsLie ? 'One of your clues is a lie. Steer your team towards the wrong code without being caught.' : null,
+      sabotageNote: holdsLie ? `${mine.length === 1 ? 'Your clue is' : 'One of your clues is'} a lie. Steer your team towards the wrong code without being caught.` : null,
       guesses: vt.guesses.map((g) => ({ by: g.by, guess: g.guess, correct: g.correct, inPlace: g.inPlace, at: g.at })),
       attemptsLeft: vt.attemptsLeft,
       solved: vt.solved,

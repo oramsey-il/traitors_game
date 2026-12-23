@@ -1,0 +1,160 @@
+/**
+ * Plays a full game against a running server over HTTP, as 9 separate players
+ * with their own session cookies. Checks secrecy from the outside as it goes.
+ *
+ * Usage: tsx scripts/http-bots.ts [baseUrl=http://localhost:3000] [days=1] [platformKey]
+ */
+import type { ViewerState } from '../packages/shared/src';
+
+const base = process.argv[2] ?? 'http://localhost:3000';
+const days = Number(process.argv[3] ?? 1);
+const key = process.argv[4] ?? process.env.PLATFORM_KEY ?? '';
+const N = 9;
+
+class Client {
+  cookie = '';
+  constructor(public name: string) {}
+  async req(path: string, body?: unknown, extraHeaders: Record<string, string> = {}) {
+    const res = await fetch(base + path, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), cookie: this.cookie, ...extraHeaders },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const set = res.headers.getSetCookie?.() ?? [];
+    for (const c of set) this.cookie = c.split(';')[0]!;
+    const data = await res.json().catch(() => ({}));
+    return { status: res.status, data: data as any };
+  }
+}
+
+const pick = <T>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)]!;
+const fail = (m: string) => {
+  console.error('FAIL:', m);
+  process.exit(1);
+};
+
+const host = new Client('Host');
+const created = await host.req(
+  '/api/games',
+  { config: { name: `HTTP bots ${days}d`, days, rehearsal: { enabled: true, speed: 60 } }, host: { name: 'Hosty', pin: '1234', avatar: { emoji: '🦊', color: '#b91c1c' } } },
+  { 'x-platform-key': key },
+);
+if (created.status !== 200) fail(`create: ${JSON.stringify(created.data)}`);
+const code = created.data.code as string;
+console.log('game', code);
+
+const players: Client[] = [host];
+for (let i = 1; i < N; i++) {
+  const c = new Client(`P${i}`);
+  const r = await c.req(`/api/games/${code}/join`, { name: `Player ${i}`, pin: '0000', avatar: { emoji: '🦉', color: '#1d4ed8' } });
+  if (r.status !== 200) fail(`join: ${JSON.stringify(r.data)}`);
+  players.push(c);
+}
+// a non-host cannot approve or start
+const forbidden = await players[1]!.req(`/api/games/${code}/host`, { type: 'StartGame' });
+if (forbidden.status !== 403) fail(`non-host start returned ${forbidden.status}`);
+
+let st = (await host.req(`/api/games/${code}/state`)).data as ViewerState;
+for (const p of st.host!.pending) await host.req(`/api/games/${code}/host`, { type: 'ApprovePlayer', playerId: p.id });
+const start = await host.req(`/api/games/${code}/host`, { type: 'StartGame' });
+if (start.status !== 200) fail(`start: ${JSON.stringify(start.data)}`);
+
+// SSE: one faithful-or-traitor client listens and must never get system events
+const sse = await fetch(`${base}/api/games/${code}/stream?since=0`, { headers: { cookie: players[2]!.cookie } });
+let sseEvents = 0;
+const sseTypes = new Set<string>();
+void (async () => {
+  const reader = sse.body!.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  for (;;) {
+    const { value, done } = await reader.read().catch(() => ({ value: undefined, done: true }));
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf('\n\n')) >= 0) {
+      const chunk = buf.slice(0, i);
+      buf = buf.slice(i + 2);
+      const data = chunk.split('\n').find((l) => l.startsWith('data: '));
+      if (data) {
+        const e = JSON.parse(data.slice(6));
+        sseEvents++;
+        sseTypes.add(e.type);
+      }
+    }
+  }
+})();
+
+let rounds = 0;
+const t0 = Date.now();
+while (Date.now() - t0 < 10 * 60_000) {
+  rounds++;
+  const states = await Promise.all(players.map(async (c) => ({ c, s: (await c.req(`/api/games/${code}/state`)).data as ViewerState })));
+  const hs = states[0]!.s;
+  if (hs.game.status === 'finished') break;
+
+  // External secrecy checks on every snapshot
+  const keys = (o: object) => Object.keys(o).sort().join();
+  for (const { s } of states) {
+    if (keys(s) !== keys(hs)) fail('snapshot shapes differ between players');
+    if (s.me!.role === 'faithful' && (s.traitors !== null || s.lair !== null)) fail('faithful sees traitor data');
+    const others = s.players.filter((p) => p.id !== s.me!.id && p.revealedRole && !['banished', 'murdered'].includes(p.publicStatus));
+    if (s.me!.role === 'faithful' && others.length) fail('faithful sees a living player’s role');
+  }
+  if (hs.host && JSON.stringify(hs.host).includes('traitor')) fail('host panel mentions traitor');
+
+  for (const { c, s } of states) {
+    const me = s.me!;
+    const step = s.step;
+    if (me.pendingOffer) await c.req(`/api/games/${code}/action`, { type: 'RespondRecruitOffer', offerId: me.pendingOffer.id, accept: Math.random() < 0.5 });
+    if (!step) continue;
+    if ('acked' in step && !step.acked) await c.req(`/api/games/${code}/action`, { type: 'Ack', stepIndex: s.game.stepIndex });
+    if (step.kind === 'ROUNDTABLE' && step.phase === 'voting' && me.publicStatus === 'alive' && !step.myVote) {
+      const r = step.rounds.at(-1)!;
+      const targets = s.players.filter((p) => p.publicStatus === 'alive' && p.id !== me.id && (!r.allowedTargets || r.allowedTargets.includes(p.id)));
+      if (targets.length) await c.req(`/api/games/${code}/action`, { type: 'CastVote', round: r.round, targetId: pick(targets).id });
+    }
+    if (step.kind === 'NIGHT' && s.lair?.night && s.lair.canAct) {
+      const n = s.lair.night;
+      const partner = Object.entries(n.picks.murder).find(([id, t]) => id !== me.id && t)?.[1];
+      const target = partner ?? pick(n.murderTargets);
+      if (n.picks.murder[me.id] !== target) await c.req(`/api/games/${code}/action`, { type: 'SubmitNightPick', kind: 'murder', targetId: target });
+      if (n.recruitEnabled) {
+        const rp = Object.entries(n.picks.recruit).find(([id, t]) => id !== me.id && t)?.[1] ?? n.murderTargets.find((x) => x !== target);
+        if (rp && n.picks.recruit[me.id] !== rp) await c.req(`/api/games/${code}/action`, { type: 'SubmitNightPick', kind: 'recruit', targetId: rp });
+      }
+    }
+    if (step.kind === 'ENDGAME_DECISION' && step.phase === 'voting' && me.publicStatus === 'alive' && !step.myChoice)
+      await c.req(`/api/games/${code}/action`, { type: 'CastEndgameVote', choice: Math.random() < 0.8 ? 'END' : 'CONTINUE' });
+    if (step.kind === 'MINIGAME' && step.status === 'active' && Math.random() < 0.2) {
+      const v = step.view as { attemptsLeft: number | null; solved: boolean | null };
+      if (v.attemptsLeft && !v.solved) await c.req(`/api/games/${code}/action`, { type: 'MiniGameAction', action: { type: 'guess', code: String(Math.floor(Math.random() * 10000)).padStart(4, '0') } });
+    }
+    if (Math.random() < 0.1) await c.req(`/api/games/${code}/chat/public`, { body: `hello from ${me.name}` });
+  }
+
+  // Host paces the table
+  const fresh = (await host.req(`/api/games/${code}/state`)).data as ViewerState;
+  const label = fresh.host?.advanceLabel;
+  const st2 = fresh.step;
+  const everyoneDone =
+    !st2 ||
+    ('acked' in st2 && st2.ackCount >= st2.total) ||
+    st2.kind === 'NIGHT' ||
+    st2.kind === 'MORNING' ||
+    (st2.kind === 'MINIGAME' && (st2.status === 'done' || rounds % 4 === 0)) ||
+    st2.kind === 'ROUNDTABLE' ||
+    st2.kind === 'ENDGAME_DECISION';
+  if (label && everyoneDone) await host.req(`/api/games/${code}/host`, { type: 'HostAdvance', stepIndex: fresh.game.stepIndex });
+  await new Promise((r) => setTimeout(r, 400));
+}
+
+st = (await host.req(`/api/games/${code}/state`)).data as ViewerState;
+if (st.game.status !== 'finished') fail(`not finished after ${rounds} rounds (at ${st.step?.kind})`);
+const replay = await host.req(`/api/games/${code}/replay`);
+if (replay.status !== 200) fail('replay unavailable');
+for (const bad of ['VOTE_CAST', 'MURDER_RESOLVED', 'ENDGAME_VOTE_CAST', 'RECRUIT_RESPONDED']) if (sseTypes.has(bad)) fail(`SSE delivered ${bad} to a player`);
+console.log(
+  `OK: ${st.outcome!.winner} win (${st.outcome!.reason}) after ${rounds} rounds; commitment verified: ${st.outcome!.commitment?.verified}; SSE events seen by one player: ${sseEvents}; replay events: ${replay.data.events.length}`,
+);
+process.exit(0);

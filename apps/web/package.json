@@ -18,10 +18,10 @@
     "next": "^16",
     "react": "^19",
     "react-dom": "^19",
+    "server-only": "^0.0.1",
     "zod": "^4"
   },
   "devDependencies": {
-    "@eslint/eslintrc": "^3",
     "@tailwindcss/postcss": "^4",
     "@types/react": "^19",
     "@types/react-dom": "^19",

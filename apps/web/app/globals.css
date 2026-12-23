@@ -1,0 +1,122 @@
+@import "tailwindcss";
+
+/* Theme tokens ("castle" default). Re-skin by swapping these (section 13.2). */
+@theme {
+  --color-ink: #0c0a09;
+  --color-hall: #171310;
+  --color-panel: #221c17;
+  --color-edge: #3a2f25;
+  --color-parchment: #efe6d2;
+  --color-muted: #a89a86;
+  --color-gold: #d4a64a;
+  --color-gold-dim: #8a6a2c;
+  --color-blood: #b3263a;
+  --color-faithful: #5b8def;
+  --color-traitor: #d03a4f;
+  --font-display: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+}
+
+html,
+body {
+  background: var(--color-ink);
+  color: var(--color-parchment);
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
+}
+
+body {
+  min-height: 100dvh;
+}
+
+.font-display {
+  font-family: var(--font-display);
+  letter-spacing: 0.02em;
+}
+
+.safe-bottom {
+  padding-bottom: max(env(safe-area-inset-bottom), 0.5rem);
+}
+
+.card {
+  background: linear-gradient(180deg, #241d17 0%, #1b1612 100%);
+  border: 1px solid var(--color-edge);
+  border-radius: 1rem;
+}
+
+.btn {
+  min-height: 44px;
+  border-radius: 0.75rem;
+  padding: 0.6rem 1rem;
+  font-weight: 600;
+  transition: transform 0.08s ease, opacity 0.15s ease, background 0.15s ease;
+}
+.btn:active {
+  transform: scale(0.97);
+}
+.btn:disabled {
+  opacity: 0.45;
+}
+.btn-gold {
+  background: var(--color-gold);
+  color: #1a1206;
+}
+.btn-ghost {
+  background: transparent;
+  border: 1px solid var(--color-edge);
+  color: var(--color-parchment);
+}
+.btn-blood {
+  background: var(--color-blood);
+  color: white;
+}
+
+.input {
+  background: #120f0c;
+  border: 1px solid var(--color-edge);
+  border-radius: 0.75rem;
+  padding: 0.65rem 0.85rem;
+  min-height: 44px;
+  width: 100%;
+  color: var(--color-parchment);
+}
+.input:focus {
+  outline: 2px solid var(--color-gold-dim);
+  outline-offset: 1px;
+}
+
+@keyframes flip-in {
+  from {
+    transform: rotateX(90deg);
+    opacity: 0;
+  }
+  to {
+    transform: rotateX(0);
+    opacity: 1;
+  }
+}
+.flip-in {
+  animation: flip-in 0.5s ease-out both;
+}
+@keyframes rise {
+  from {
+    transform: translateY(12px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+.rise {
+  animation: rise 0.45s ease-out both;
+}
+@keyframes flash {
+  0% { background: rgba(212, 166, 74, 0.55); }
+  100% { background: transparent; }
+}
+.flash {
+  animation: flash 0.9s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .flip-in, .rise, .flash { animation: none; }
+}
