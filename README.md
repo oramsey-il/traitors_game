@@ -2,7 +2,7 @@
 
 A mobile-first web app for playing a *Traitors*-style social deduction game with friends, over one evening or several days. The full product spec is in [docs/TRAITORS_SPEC.md](docs/TRAITORS_SPEC.md).
 
-**Status (23 Dec 2026):** M0–M3 are built. A complete game is playable on phones: lobby, roles, five missions drawn at random, chat with reactions/replies/mentions/typing, round table with tie revote, nights, recruitment, the endgame, finale and replay, plus a table screen, sounds, host clock speed-up, PWA install and web push. M3 adds secret (decoy) mission cards, room buzzes, an in-person challenge, the live plan editor, cover mode and the Diary. M4 is not started (see "Not built yet").
+**Status (23 Dec 2026):** M0–M3 are built. A complete game is playable on phones: lobby, roles, five missions drawn at random, chat with reactions/replies/mentions/typing, round table with tie revote, nights, recruitment, the endgame, finale and replay, plus a table screen, sounds, host clock speed-up, PWA install and web push. M3 adds room buzzes, an in-person challenge, the live plan editor, cover mode and the Diary. There are no coins: winning a mission earns a secret shield, and game-checked secret missions earn clues (see "Shields and secret missions"). M4 is not started (see "Not built yet").
 
 ## Missions
 
@@ -14,7 +14,7 @@ Each game draws its missions at random from the pool ticked in the lobby (never 
 | Trivia Relay | General-knowledge quiz; team answer is the most popular pick | One fake "teammate picked C" hint per mission |
 | Atlas Relay | Same, geography questions | Same |
 | Rare Finds | Name things that fit a prompt; rarer answers score more, each counts once per team | Doubles up or gives a near-miss |
-| Coin Pool | Secretly put some of a private 2–5 coin hand into the pool; only totals shown | Skims and blames the deal |
+| History Relay | Same, history questions (123 in the bank) | Same |
 | In-person Challenge | A physical team challenge in the room (10 cards, e.g. Human Knot). The host starts a countdown on every phone and the table screen, then marks each team Won or Lost | A private note tells each traitor to fumble without being seen |
 
 The in-person challenge is not in the default pool. Tick it in the lobby, or switch a mission to it from **Host controls → Edit plan**.
@@ -37,12 +37,19 @@ pnpm dev                 # http://localhost:3000
 
 Friends on the same Wi-Fi can join at `http://<your-ip>:3000`.
 
+## Shields and secret missions
+
+Both can be switched off in the lobby settings.
+
+- **Shields:** when a mission ends, the best-scoring team that succeeded wins (a tie is drawn at random). One random *living* member of that team gets a secret 🛡️ shield, seen only in their Diary. If the traitors all pick that player that night, nobody dies. The morning says nothing more than "nobody was murdered" (which can also mean the traitors did not agree). Only the traitors are told their target was shielded; the holder is not. Every shield expires when the next night is over.
+- **Secret missions:** everyone alive gets one when the first mission starts, so having one proves nothing. About half the players get a second one at a later mission; nobody gets more than two. The game checks each one by itself, either when that mission ends ("make sure your team wins this mission") or at the next round table ("vote to banish X", "get at least N people to vote for X", "make sure nobody votes for X", "vote for the same person as X", "get no more than one vote against you"). You must still be alive when it is checked.
+- **Rewards:** a Faithful who succeeds gets a true clue about a living traitor: how one traitor voted at the round table, which team one traitor was on in the last mission, or "at least one of A, B and C is a traitor". A traitor who succeeds learns who holds a shield (or that nobody does).
+
 ## In the room (M3)
 
 From **Host controls**:
 
 - **Buzz cards:** every phone vibrates and shows the same full-screen card ("Look around the room.", your own text…). The table screen shows it too.
-- **Send secret missions:** every living player gets a "Within 5 minutes…" card at the same moment. Traitors' cards are real (they name a non-traitor); everyone else's are harmless decoys, so having a card proves nothing. Players hold to read and tap Done. In a 1-day game this happens automatically when night falls; in multi-day games press the button (or tick it in the lobby).
 - **Edit plan:** reorder, remove or add upcoming missions, round tables and nights, and choose which mission comes next. The server re-checks the plan rules and refuses edits that would leave too few players.
 
 On every phone: the **Diary** tab (local hunches and a mission log for everyone; the lair for traitors, so the tab itself gives nothing away), and **cover mode**: triple-tap the game name to show a plain notes page, triple-tap "Notes" to come back.
@@ -58,7 +65,7 @@ pnpm build && PLATFORM_KEY=k DEV_TOOLS=1 pnpm start   # then, in another shell:
 npx tsx scripts/http-bots.ts http://localhost:3000 4 k   # 9 HTTP clients play a 4-day game end to end
 npx tsx scripts/ui-smoke.ts http://localhost:3000 k ./shots   # drives the real UI in Chromium, screenshots each step
 npx tsx scripts/mission-shots.ts http://localhost:3000 k ./shots   # each remote mission + table screen + chat
-npx tsx scripts/m3-shots.ts http://localhost:3000 k ./shots        # challenge, buzz, plan editor, secret card, Diary, cover mode
+npx tsx scripts/m3-shots.ts http://localhost:3000 k ./shots        # challenge, secret mission, shield result, buzz, plan editor, Diary, cover mode
 ```
 
 ## Deploy (Railway)
@@ -101,13 +108,13 @@ apps/web          Next.js 16: thin API routes, mobile UI
 - **Bot traitors** copy a human traitor's murder pick, so one person can play traitor with bots.
 - **Host clock speed-up** rescales every running timer and divides later step durations; while sped up, a strict schedule behaves like timed steps. Everyone sees the ⏩ badge.
 - **Mission rounds** lock when everyone on the team has answered, or a majority has and a grace period passes (30 s in a 1-day game, 10 min over several days), so one absent player cannot stall a team.
-- **Coin Pool** deals each player a private hand of 2–5 coins per round (instead of a fixed 0–5), so a low total is deniable.
+- **No coins or pot.** Missions keep points only to pick the winning team; the prize for winning is a shield, and the game ends with a winning side rather than a payout. Coin Pool was replaced by History Relay. Games saved earlier that still name Coin Pool fall back to The Vault.
 - **Push texts are identical for every role** ("Night falls.", "Someone mentioned you in chat."). Recruit offers do not push; the morning push covers them. Sounds and haptics fire only for public events, so a traitor's phone never makes a noise anyone else's doesn't.
 - **Notes** stay on the phone (local storage), not synced to the server.
 - **Diary tab replaces the Lair tab** for everyone. Faithful see private hunches and a mission log; traitors see the lair there too. Everyone has the same tab and no badge, so a glance at someone's screen gives nothing away. Hunches are local only.
-- **Secret missions are automatic only in 1-day games.** In multi-day games (NYE) the host presses "Send secret missions" when the group is together, because sending them overnight to scattered players would not work.
+- **Secret missions replace the M3 decoy cards.** They are dealt automatically with missions in every game format; the host's "Send secret missions" button is gone. A player banished at the round table that checks their mission fails it.
 - **Plan edits** check viability with the public traitor count only (the host stays role-blind), so the server may refuse an edit that would leave too few players.
-- **Old saved games:** games created before M3 have no in-person settings; they are treated as "secret missions off". One game failing a tick no longer stops other games' timers.
+- **Old saved games:** games created before shields and secret missions existed get both, from their next mission on (missions are only planned at the start, so such a game deals none). One game failing a tick no longer stops other games' timers.
 
 ## Not built yet (M4)
 

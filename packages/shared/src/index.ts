@@ -57,8 +57,12 @@ export const EVENT_TYPES = {
   STEP_EXTENDED: 'public',
   SPEED_CHANGED: 'public',
   PLAN_EDITED: 'public',
-  SECRET_MISSIONS_SENT: 'public',
-  SECRET_MISSION_DONE: 'players',
+  SECRET_MISSIONS_DEALT: 'public',
+  SECRET_MISSION_ASSIGNED: 'players',
+  SECRET_MISSION_RESOLVED: 'players',
+  SHIELD_AWARDED: 'public',
+  SHIELD_GRANTED: 'players',
+  MURDER_BLOCKED: 'role',
   ACK_PROGRESS: 'public',
   CHAT_MESSAGE: 'any',
   CHAT_REACTION: 'any',
@@ -86,7 +90,6 @@ export const EVENT_TYPES = {
   MINIGAME_UPDATED: 'team',
   MINIGAME_PRIVATE: 'players',
   MINIGAME_RESULT: 'public',
-  POT_CHANGED: 'public',
   SYNC_BUZZ: 'public',
   GAME_PAUSED: 'public',
   GAME_RESUMED: 'public',
@@ -206,7 +209,8 @@ export interface MiniGameStepView {
   myTeamId: string | null;
   status: 'active' | 'done';
   view: unknown;
-  result: { teams: Array<{ teamId: string; success: boolean; score: number }>; potDelta: number } | null;
+  /** winnerTeamId: the best successful team; one random living member got a secret shield. */
+  result: { teams: Array<{ teamId: string; success: boolean; score: number }>; winnerTeamId: string | null } | null;
 }
 
 export interface EndgameView {
@@ -234,6 +238,8 @@ export interface LairView {
     picks: { murder: Record<string, string | null>; recruit: Record<string, string | null> };
     consensus: { murder: string | null; recruit: string | null };
   };
+  /** Last night's unanimous target was protected by a shield. */
+  lastBlocked: { targetId: string } | null;
 }
 
 export interface ChannelView {
@@ -248,7 +254,8 @@ export interface OutcomeView {
   winner: 'faithful' | 'traitors';
   reason: string;
   roles: Record<string, { role: Role; originalRole: Role; recruitedAtStep: number | null }>;
-  payouts: Record<string, number>;
+  /** The winning side's survivors. */
+  winners: string[];
   commitment: { hash: string; salt: string; verified: boolean } | null;
 }
 
@@ -273,6 +280,16 @@ export interface LobbyView {
   playerCount: number;
 }
 
+export interface SecretMissionView {
+  id: string;
+  text: string;
+  status: 'active' | 'succeeded' | 'failed';
+  /** Checked when this mission ends ('MINIGAME') or at the next round table. */
+  checkAt: 'MINIGAME' | 'ROUNDTABLE';
+  /** A clue about the traitors (Faithful) or shield intel (traitors), once earned. */
+  reward: string | null;
+}
+
 export interface ViewerState {
   serverNow: string;
   lastSeq: number;
@@ -286,8 +303,6 @@ export interface ViewerState {
     round: number | null;
     stepIndex: number;
     steps: PublicStepSummary[];
-    pot: number;
-    potLabel: string;
     paused: boolean;
     openedAt: string | null;
     closesAt: string | null;
@@ -315,8 +330,10 @@ export interface ViewerState {
   players: PublicPlayer[];
   step: StepView | null;
   lair: LairView | null;
-  /** My own secret mission cards, newest last. Same shape whatever my role. */
-  secretMissions: Array<{ batchId: string; text: string; sentAt: string; done: boolean }> | null;
+  /** My own secret missions, oldest first. Same shape whatever my role. */
+  secretMissions: SecretMissionView[] | null;
+  /** I hold a shield against tonight's murder (only I can see this). */
+  myShield: boolean;
   traitors: string[] | null;
   channels: ChannelView[];
   outcome: OutcomeView | null;
@@ -341,7 +358,6 @@ export const LoginSchema = z.object({ name: NameSchema, pin: PinSchema });
 
 export const PlayerActionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('Ack'), stepIndex: z.number().int() }),
-  z.object({ type: z.literal('CompleteSecretMission'), batchId: z.string().max(40) }),
   z.object({ type: z.literal('CastVote'), round: z.number().int(), targetId: z.string().nullable() }),
   z.object({ type: z.literal('SubmitNightPick'), kind: z.enum(['murder', 'recruit']), targetId: z.string().nullable() }),
   z.object({ type: z.literal('RespondRecruitOffer'), offerId: z.string(), accept: z.boolean() }),
@@ -364,7 +380,6 @@ export const HostActionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('HostSkip'), stepIndex: z.number().int() }),
   z.object({ type: z.literal('StartReveal') }),
   z.object({ type: z.literal('SyncBuzz'), card: z.string().trim().max(140).nullish() }),
-  z.object({ type: z.literal('SendSecretMissions') }),
   z.object({
     type: z.literal('EditPlan'),
     stepIndex: z.number().int(),

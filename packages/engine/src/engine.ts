@@ -2,7 +2,6 @@ import type { Avatar, EngineEvent, EventType, HostAction, PlayerAction } from '@
 import { type GameConfigT, maxTraitors, parseConfig, traitorCountFor } from './config';
 import { getModule, AVAILABLE_MODULES } from './minigames/registry';
 import { shuffle as shuffleList } from './rng';
-import { DECOY_CARDS, TRAITOR_CARDS } from './content/secret';
 import { partition } from './minigames/teams';
 import type { Participant, ViewerInfo } from './minigames/types';
 import { type PlanStep, assignModules, checkViability, generatePlan, validatePlan } from './plan';
@@ -11,7 +10,8 @@ import { computeWindow, floorMinutes, localDate, revoteMs, spedUp } from './sche
 import {
   type GameState,
   type PlayerState,
-  type SecretBatch,
+  type SecretTask,
+  type SecretTaskKind,
   type StepState,
   type VoteRound,
   aliveFaithfulIds,
@@ -101,8 +101,6 @@ export function createGame(input: {
     endgame: null,
     minigame: null,
     offers: [],
-    pot: 0,
-    potLedger: [],
     extraLoops: 0,
     gamesOnly: false,
     speed: 1,
@@ -317,11 +315,6 @@ function handle(s: GameState, cmd: Command, ctx: Ctx, out: EngineEvent[]) {
       requireStarted(s);
       return syncBuzz(s, ctx, em, 'host', cmd.card ?? null);
     }
-    case 'SendSecretMissions': {
-      requireHost(a);
-      requireRunning(s);
-      return sendSecretMissions(s, ctx, em);
-    }
     case 'EditPlan': {
       requireHost(a);
       requireStarted(s);
@@ -356,15 +349,6 @@ function handle(s: GameState, cmd: Command, ctx: Ctx, out: EngineEvent[]) {
     case 'MiniGameAction':
       requireRunning(s);
       return miniGameAction(s, a, cmd.action, ctx, em);
-    case 'CompleteSecretMission': {
-      if (s.status !== 'running' && s.status !== 'paused') fail('The game is not running.');
-      const b = (s.secretMissions ?? []).find((x) => x.id === cmd.batchId);
-      if (!b || !b.cards[a.id]) fail('No such mission.', 404);
-      if (b!.done[a.id]) return;
-      b!.done[a.id] = ctx.now.toISOString();
-      em.players('SECRET_MISSION_DONE', [a.id], { batchId: b!.id });
-      return;
-    }
   }
 }
 
@@ -453,6 +437,7 @@ function startGame(s: GameState, ctx: Ctx, em: Emitter) {
   em.pub('GAME_STARTED', { playerCount: n, traitorCount: t, commitment: s.commitment.hash });
   for (const p of approved) em.players('ROLE_ASSIGNED', [p.id], { role: s.roles[p.id]!.role });
   em.traitors('TRAITORS_REVEALED_TO_TRAITORS', { traitorIds: [...traitorIds] });
+  planSecretMissions(s, ctx);
   openStep(s, 0, ctx, em);
 }
 
@@ -510,7 +495,6 @@ function openStep(s: GameState, idx: number, ctx: Ctx, em: Emitter): void {
         picks: { murder: {}, recruit: {} },
       };
       syncBuzz(s, ctx, em, 'night', 'Night falls.');
-      if (inPersonOf(s).secretMissionsAtNight) sendSecretMissions(s, ctx, em);
       break;
     case 'MORNING':
       openMorning(s, idx, ctx, em);
@@ -532,7 +516,10 @@ function closeCurrent(s: GameState, ctx: Ctx, em: Emitter, mode: 'resolve' | 'sk
   switch (st.kind) {
     case 'MINIGAME':
       if (mode === 'resolve') finishMinigame(s, ctx, em);
-      else if (s.minigame) s.minigame.status = 'done';
+      else if (s.minigame) {
+        s.minigame.status = 'done';
+        checkSecretMissions(s, 'MINIGAME', ctx, em);
+      }
       break;
     case 'NIGHT':
       if (mode === 'resolve') resolveNight(s, ctx, em);
@@ -544,6 +531,7 @@ function closeCurrent(s: GameState, ctx: Ctx, em: Emitter, mode: 'resolve' | 'sk
         s.roundtable.outcome ??= { banishedId: null, method: 'none', role: null };
         em.pub('NO_BANISHMENT', { stepIndex: st.idx });
       }
+      checkSecretMissions(s, 'ROUNDTABLE', ctx, em);
       break;
     default:
       break;
@@ -628,28 +616,202 @@ function syncBuzz(s: GameState, ctx: Ctx, em: Emitter, reason: string, card: str
   em.pub('SYNC_BUZZ', { at: ctx.now.toISOString(), reason, card });
 }
 
+// ---------------------------------------------------------------------------
+// Advantages: mission shields and secret missions (replace the coin pot)
+// ---------------------------------------------------------------------------
+
+/** Games saved before the advantages existed have no block in their stored config. */
+function advantagesOf(s: GameState): GameConfigT['advantages'] {
+  return (s.config as Partial<GameConfigT>).advantages ?? { shields: true, secretMissions: true };
+}
+
 /**
- * Every player in the game gets a card at the same moment, in the same format.
- * Alive traitors get a real sabotage card; everyone else a harmless decoy.
+ * Everyone gets a secret mission when the first mission starts (so having one
+ * proves nothing); about half also get a second at a later mission. Nobody
+ * gets more than two.
  */
-function sendSecretMissions(s: GameState, ctx: Ctx, em: Emitter) {
-  const ip = inPersonOf(s);
-  const decoys = ip.decoyCards?.length ? ip.decoyCards : DECOY_CARDS;
-  const real = ip.traitorCards?.length ? ip.traitorCards : TRAITOR_CARDS;
-  const alive = s.players.filter(isAlive);
-  const cards: SecretBatch['cards'] = {};
-  for (const p of s.players.filter(inGame)) {
-    const traitor = isAlive(p) && roleOf(s, p.id) === 'traitor';
-    // Traitors aim at non-traitors; decoys name anyone else.
-    const names = alive.filter((x) => x.id !== p.id && (!traitor || roleOf(s, x.id) !== 'traitor'));
-    const target = names.length ? names[ctx.rng.int(names.length)]!.name : 'someone';
-    const bank = traitor ? real : decoys;
-    cards[p.id] = { text: bank[ctx.rng.int(bank.length)]!.replaceAll('{name}', target), real: traitor };
+function planSecretMissions(s: GameState, ctx: Ctx) {
+  if (!advantagesOf(s).secretMissions) return;
+  const end = s.steps.findIndex((x) => x.kind === 'ENDGAME_DECISION');
+  const deals = s.steps.slice(0, end === -1 ? undefined : end).filter((x) => x.kind === 'MINIGAME').length;
+  if (deals === 0) return;
+  const plan: Record<string, number[]> = {};
+  for (const p of s.players.filter(isAlive)) {
+    plan[p.id] = deals > 1 && ctx.rng.int(2) === 0 ? [0, 1 + ctx.rng.int(deals - 1)] : [0];
   }
-  const batch: SecretBatch = { id: nextId(s, 'sm'), sentAt: ctx.now.toISOString(), stepIdx: s.stepIndex, cards, done: {} };
-  s.secretMissions = [...(s.secretMissions ?? []), batch];
-  syncBuzz(s, ctx, em, 'secret_missions', 'A secret mission has arrived.');
-  em.pub('SECRET_MISSIONS_SENT', { batchId: batch.id, at: batch.sentAt });
+  s.secretPlan = plan;
+  s.missionDeals = 0;
+  s.secretTasks = [];
+}
+
+const TASK_WEIGHTS: Array<[SecretTaskKind, number]> = [
+  ['team_win', 2],
+  ['vote_for', 2],
+  ['rally', 2],
+  ['shun', 1],
+  ['match', 1],
+  ['few_votes', 1],
+];
+
+/** Hand out the secret missions scheduled for this mission (called just after it starts). */
+function dealSecretMissions(s: GameState, st: StepState, ctx: Ctx, em: Emitter) {
+  const k = s.missionDeals ?? 0;
+  s.missionDeals = k + 1;
+  if (!s.secretPlan || !advantagesOf(s).secretMissions) return;
+  const next = s.steps.slice(st.idx + 1).find((x) => x.kind === 'ROUNDTABLE' || x.kind === 'NIGHT' || x.kind === 'ENDGAME_DECISION' || x.kind === 'MINIGAME');
+  const roundtableNext = next?.kind === 'ROUNDTABLE';
+  let dealt = 0;
+  for (const p of s.players.filter(isAlive)) {
+    if (!s.secretPlan[p.id]?.includes(k)) continue;
+    const task = makeSecretTask(s, p, st.idx, roundtableNext, ctx);
+    if (!task) continue;
+    s.secretTasks = [...(s.secretTasks ?? []), task];
+    em.players('SECRET_MISSION_ASSIGNED', [p.id], { missionId: task.id });
+    dealt++;
+  }
+  if (k === 0 && dealt > 0) {
+    em.pub('SECRET_MISSIONS_DEALT', {});
+    syncBuzz(s, ctx, em, 'secret_missions', 'Everyone has a secret mission. Check your phone.');
+  }
+}
+
+function makeSecretTask(s: GameState, p: PlayerState, stepIdx: number, roundtableNext: boolean, ctx: Ctx): SecretTask | null {
+  const traitor = roleOf(s, p.id) === 'traitor';
+  const others = s.players.filter((x) => isAlive(x) && x.id !== p.id);
+  // Traitors are never asked to push votes onto a fellow traitor.
+  const pushTargets = traitor ? others.filter((x) => roleOf(s, x.id) !== 'traitor') : others;
+  const onTeam = !!s.minigame?.teams.some((t) => t.memberIds.includes(p.id));
+  const kinds = TASK_WEIGHTS.filter(([kind]) => {
+    if (kind === 'team_win') return onTeam;
+    if (!roundtableNext) return false;
+    if (kind === 'vote_for' || kind === 'rally') return pushTargets.length > 0;
+    return kind === 'few_votes' || others.length > 0;
+  });
+  if (kinds.length === 0) return null;
+  const total = kinds.reduce((a, [, w]) => a + w, 0);
+  let roll = ctx.rng.int(total);
+  const kind = kinds.find(([, w]) => (roll -= w) < 0)![0];
+  const pickFrom = (list: PlayerState[]) => list[ctx.rng.int(list.length)]!;
+  const target = kind === 'vote_for' || kind === 'rally' ? pickFrom(pushTargets) : kind === 'shun' || kind === 'match' ? pickFrom(others) : null;
+  const need = rallyNeed(s);
+  const text: Record<SecretTaskKind, string> = {
+    team_win: 'Make sure your team wins this mission.',
+    vote_for: `At the next round table, vote to banish ${target?.name}.`,
+    rally: `At the next round table, get at least ${need} people to vote for ${target?.name}.`,
+    shun: `Make sure nobody votes for ${target?.name} at the next round table.`,
+    match: `At the next round table, vote for the same person as ${target?.name}.`,
+    few_votes: 'Get no more than one vote against you at the next round table.',
+  };
+  return {
+    id: nextId(s, 'sm'),
+    playerId: p.id,
+    kind,
+    targetId: target?.id ?? null,
+    checkAt: kind === 'team_win' ? 'MINIGAME' : 'ROUNDTABLE',
+    text: text[kind],
+    dealtAtStep: stepIdx,
+    status: 'active',
+    reward: null,
+    resolvedAt: null,
+  };
+}
+
+/** Votes a "rally" mission needs: a quarter of the living, at least 2. */
+function rallyNeed(s: GameState) {
+  return Math.max(2, Math.ceil(alivePlayers(s).length / 4));
+}
+
+/** Check every open secret mission that waits on this kind of step, and pay out rewards. */
+function checkSecretMissions(s: GameState, at: 'MINIGAME' | 'ROUNDTABLE', ctx: Ctx, em: Emitter) {
+  const open = (s.secretTasks ?? []).filter((t) => t.status === 'active' && t.checkAt === at);
+  if (open.length === 0) return;
+  const votes = at === 'ROUNDTABLE' ? (s.roundtable?.rounds[0]?.votes ?? {}) : {};
+  const voted = Object.values(votes).some((v) => v);
+  const against = (id: string | null) => Object.values(votes).filter((v) => v === id).length;
+  const mg = s.minigame;
+  const winner = at === 'MINIGAME' && mg?.result ? mg.result.winnerTeamId : null;
+  for (const t of open) {
+    const p = player(s, t.playerId);
+    let ok = false;
+    if (p && isAlive(p)) {
+      switch (t.kind) {
+        case 'team_win':
+          ok = !!winner && !!mg?.teams.find((x) => x.id === winner)?.memberIds.includes(t.playerId);
+          break;
+        case 'vote_for':
+          ok = !!t.targetId && votes[t.playerId] === t.targetId;
+          break;
+        case 'rally':
+          ok = against(t.targetId) >= rallyNeed(s);
+          break;
+        case 'shun':
+          ok = voted && against(t.targetId) === 0;
+          break;
+        case 'match':
+          ok = !!votes[t.playerId] && votes[t.playerId] === (t.targetId ? votes[t.targetId] : undefined);
+          break;
+        case 'few_votes':
+          ok = voted && against(t.playerId) <= 1;
+          break;
+      }
+    }
+    t.status = ok ? 'succeeded' : 'failed';
+    t.resolvedAt = ctx.now.toISOString();
+    if (ok) t.reward = roleOf(s, t.playerId) === 'traitor' ? shieldIntel(s) : traitorClue(s, t.playerId, at, ctx);
+    em.players('SECRET_MISSION_RESOLVED', [t.playerId], { missionId: t.id, success: ok });
+  }
+}
+
+/** A true clue about one living traitor, for a Faithful who completed a secret mission. */
+function traitorClue(s: GameState, recipientId: string, at: 'MINIGAME' | 'ROUNDTABLE', ctx: Ctx): string {
+  const traitors = aliveTraitorIds(s).filter((id) => id !== recipientId);
+  if (traitors.length === 0) return 'The castle feels oddly safe. Not a traitor in sight.';
+  const t = traitors[ctx.rng.int(traitors.length)]!;
+  const name = (id: string) => player(s, id)?.name ?? 'someone';
+  const options: string[] = [];
+  const vote = s.roundtable?.rounds[0]?.votes[t];
+  if (vote) options.push(`One of the traitors voted for ${name(vote)} at the ${at === 'ROUNDTABLE' ? 'round table just now' : 'last round table'}.`);
+  const team = s.minigame?.teams.find((x) => x.memberIds.includes(t));
+  if (team) options.push(`One of the traitors was on the ${team.name} in the last mission.`);
+  const rest = shuffle(
+    alivePlayers(s)
+      .map((p) => p.id)
+      .filter((id) => id !== t && id !== recipientId),
+    ctx.rng,
+  ).slice(0, 2);
+  const group = shuffle([t, ...rest], ctx.rng).map(name);
+  options.push(group.length === 3 ? `At least one of ${group[0]}, ${group[1]} and ${group[2]} is a traitor.` : `At least one of ${group.join(' and ')} is a traitor.`);
+  return `Clue: ${options[ctx.rng.int(options.length)]!}`;
+}
+
+/** Shield intel, for a traitor who completed a secret mission. */
+function shieldIntel(s: GameState): string {
+  const holders = (s.shields ?? []).map((x) => player(s, x.playerId)).filter((p) => p && isAlive(p)) as PlayerState[];
+  if (holders.length === 0) return 'Intel: nobody holds a shield right now.';
+  const names = holders.map((p) => p.name);
+  return `Intel: ${names.length === 1 ? `${names[0]} holds a shield` : `${names.join(' and ')} hold shields`} until the next night is over.`;
+}
+
+/** The winning team: the best-scoring team that succeeded (ties drawn at random), or none. */
+function missionWinner(teams: Array<{ teamId: string; success: boolean; score: number }>, ctx: Ctx): string | null {
+  const ok = teams.filter((t) => t.success);
+  if (ok.length === 0) return null;
+  const best = Math.max(...ok.map((t) => t.score));
+  const top = ok.filter((t) => t.score === best);
+  return top[ctx.rng.int(top.length)]!.teamId;
+}
+
+/** One random living member of the winning team gets a secret shield. */
+function awardShield(s: GameState, teamId: string, stepIdx: number, ctx: Ctx, em: Emitter) {
+  if (!advantagesOf(s).shields) return;
+  const team = s.minigame?.teams.find((t) => t.id === teamId);
+  const held = new Set((s.shields ?? []).map((x) => x.playerId));
+  const candidates = (team?.memberIds ?? []).filter((id) => isAlive(player(s, id)!) && !held.has(id));
+  if (candidates.length === 0) return;
+  const holder = candidates[ctx.rng.int(candidates.length)]!;
+  s.shields = [...(s.shields ?? []), { playerId: holder, grantedAtStep: stepIdx }];
+  em.pub('SHIELD_AWARDED', { stepIndex: stepIdx, teamId });
+  em.players('SHIELD_GRANTED', [holder], { stepIndex: stepIdx });
 }
 
 // ---------------------------------------------------------------------------
@@ -864,21 +1026,12 @@ function finish(s: GameState, winner: 'faithful' | 'traitors', reason: string, c
   for (const o of s.offers) if (o.status === 'pending') o.status = 'void';
 
   const winners = (winner === 'faithful' ? aliveFaithfulIds(s) : aliveTraitorIds(s)).slice();
-  const payouts: Record<string, number> = {};
-  if (s.config.pot.enabled && winners.length > 0) {
-    const share = Math.floor(s.pot / winners.length);
-    let rem = s.pot - share * winners.length;
-    for (const id of winners) {
-      payouts[id] = share + (rem > 0 ? 1 : 0);
-      if (rem > 0) rem--;
-    }
-  }
-  s.outcome = { winner, reason, payouts };
+  s.outcome = { winner, reason, winners };
   em.pub('STEP_OPENED', { stepIndex: finaleIdx, kind: 'FINALE', day: s.steps[finaleIdx]!.day, round: null, closesAt: null });
   em.pub('GAME_FINISHED', {
     winner,
     reason,
-    payouts,
+    winners,
     roles: Object.fromEntries(Object.entries(s.roles).map(([id, r]) => [id, { ...r }])),
     commitment: s.commitment,
   });
@@ -961,10 +1114,6 @@ function closeVoting(s: GameState, ctx: Ctx, em: Emitter) {
   em.pub('VOTING_CLOSED', { round: r.round, votedIds: Object.keys(r.votes), total: r.revealOrder.length });
 }
 
-/** Games saved before M3 have no inPerson block in their stored config. */
-function inPersonOf(s: GameState): GameConfigT['inPerson'] {
-  return (s.config as Partial<GameConfigT>).inPerson ?? { secretMissionsAtNight: false };
-}
 
 function startReveal(s: GameState, ctx: Ctx, em: Emitter) {
   const rt = s.roundtable!;
@@ -1076,6 +1225,15 @@ function resolveNight(s: GameState, ctx: Ctx, em: Emitter) {
   let recruit = night?.recruitEnabled ? valid(unanimousPick(traitors, night.picks.recruit)) : null;
   if (recruit && recruit === murder) recruit = null;
   if (recruit && s.config.recruitment.mode === 'instead_of_murder') murder = null;
+  // A shield blocks the murder. Only the traitors learn why; the morning just says nobody died.
+  let blocked: string | null = null;
+  if (murder && (s.shields ?? []).some((x) => x.playerId === murder)) {
+    blocked = murder;
+    murder = null;
+    em.traitors('MURDER_BLOCKED', { stepIndex: st.idx, targetId: blocked });
+  }
+  s.lastBlocked = blocked ? { nightStepIdx: st.idx, targetId: blocked } : null;
+  s.shields = [];
 
   if (murder) {
     const p = player(s, murder)!;
@@ -1098,7 +1256,7 @@ function resolveNight(s: GameState, ctx: Ctx, em: Emitter) {
     });
   }
   s.morning = { stepIdx: null, nightStepIdx: st.idx, victimId: murder, recruitTargetId: recruit };
-  em.system('MURDER_RESOLVED', { stepIndex: st.idx, victimId: murder, recruitTargetId: recruit, picks: night?.picks ?? null });
+  em.system('MURDER_RESOLVED', { stepIndex: st.idx, victimId: murder, blockedId: blocked, recruitTargetId: recruit, picks: night?.picks ?? null });
 }
 
 function openMorning(s: GameState, idx: number, ctx: Ctx, em: Emitter) {
@@ -1225,6 +1383,7 @@ function startMinigame(s: GameState, st: StepState, ctx: Ctx, em: Emitter) {
   if (mod.contentIds) s.usedContent = [...(s.usedContent ?? []), ...mod.contentIds(state)];
   s.minigame = { stepIdx: st.idx, module: mod.id, state, teams, status: 'active', result: null };
   em.pub('MINIGAME_STARTED', { stepIndex: st.idx, module: mod.id, teams: teams.map((t) => ({ id: t.id, name: t.name, memberIds: t.memberIds })) });
+  dealSecretMissions(s, st, ctx, em);
 }
 
 function miniGameAction(s: GameState, a: PlayerState, action: unknown, ctx: Ctx, em: Emitter) {
@@ -1250,16 +1409,11 @@ function finishMinigame(s: GameState, ctx: Ctx, em: Emitter) {
   const mod = getModule(mg.module);
   const result = mod.result(mg.state);
   mg.status = 'done';
-  mg.result = result;
-  let applied = 0;
-  if (s.config.pot.enabled) {
-    const next = Math.max(0, s.pot + result.potDelta);
-    applied = next - s.pot;
-    s.pot = next;
-    s.potLedger.push({ delta: applied, reason: `${mod.name}`, stepIdx: mg.stepIdx, at: ctx.now.toISOString() });
-  }
-  em.pub('MINIGAME_RESULT', { stepIndex: mg.stepIdx, module: mg.module, teams: result.teams, potDelta: applied });
-  if (applied !== 0) em.pub('POT_CHANGED', { pot: s.pot, delta: applied });
+  const winnerTeamId = missionWinner(result.teams, ctx);
+  mg.result = { teams: result.teams, winnerTeamId };
+  em.pub('MINIGAME_RESULT', { stepIndex: mg.stepIdx, module: mg.module, teams: result.teams, winnerTeamId });
+  if (winnerTeamId) awardShield(s, winnerTeamId, mg.stepIdx, ctx, em);
+  checkSecretMissions(s, 'MINIGAME', ctx, em);
 }
 
 // ---------------------------------------------------------------------------

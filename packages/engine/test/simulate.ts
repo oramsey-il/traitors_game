@@ -91,15 +91,21 @@ export function perturb(s: GameState, viewerId: string | null, rng: Rng): GameSt
   p.offers = p.offers.filter((o) => o.targetId === viewerId);
   if (p.morning) p.morning.recruitTargetId = null;
 
-  // 5. Other players' secret mission cards (and whether they ticked them off).
-  for (const b of p.secretMissions ?? []) {
-    for (const id of Object.keys(b.cards)) {
-      if (id === viewerId) continue;
-      b.cards[id] = { text: `card ${rng.int(1000)}`, real: rng.int(2) === 0 };
-      if (rng.int(2)) b.done[id] = 'x';
-      else delete b.done[id];
-    }
+  // 5. Other players' secret missions, their results and rewards; the deal plan; other players' shields.
+  const statuses = ['active', 'succeeded', 'failed'] as const;
+  for (const t of p.secretTasks ?? []) {
+    if (t.playerId === viewerId) continue;
+    t.text = `mission ${rng.int(1000)}`;
+    t.status = statuses[rng.int(3)]!;
+    t.reward = rng.int(2) ? `clue ${rng.int(1000)}` : null;
+    t.targetId = rng.int(2) ? viewerId : null;
   }
+  if (rng.int(2) && p.secretTasks) p.secretTasks.push({ ...p.secretTasks[0]!, id: 'fake', playerId: 'nobody' });
+  if (p.secretPlan) for (const id of Object.keys(p.secretPlan)) if (id !== viewerId) p.secretPlan[id] = rng.int(2) ? [0] : [0, 1];
+  const mine = (p.shields ?? []).filter((x) => x.playerId === viewerId);
+  const others = p.players.filter((x) => isAlive(x) && x.id !== viewerId).map((x) => x.id);
+  p.shields = [...mine, ...(rng.int(2) && others.length ? [{ playerId: others[rng.int(others.length)]!, grantedAtStep: 0 }] : [])];
+  if (!viewerIsTraitor) p.lastBlocked = rng.int(2) && others.length ? { nightStepIdx: 0, targetId: others[rng.int(others.length)]! } : null;
 
   // 6. Mission secrets (hands, private answers, jams, other teams' live state).
   if (p.minigame) {

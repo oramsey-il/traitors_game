@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MINIGAMES, type MiniGameModule, matchAnswer, normalise, seededRng } from '../src';
 import { QUIZ } from '../src/content/quiz';
+import { HISTORY } from '../src/content/history';
 import { RARE } from '../src/content/rare';
 import { Harness } from './helpers';
 
@@ -11,7 +12,7 @@ const teams = [
 const P = (id: string, traitor = false) => ({ playerId: id, name: id, role: traitor ? ('traitor' as const) : ('faithful' as const), isGhost: false, canSabotage: traitor });
 const participants = [P('f1'), P('t1', true), P('f2'), P('f3'), P('f4')];
 const byId = new Map(participants.map((p) => [p.playerId, p]));
-const NEW = ['quiz_relay', 'atlas_relay', 'rare_finds', 'coin_pool'];
+const NEW = ['quiz_relay', 'atlas_relay', 'history_relay', 'rare_finds'];
 
 /** Drive a module with its own bots (and the clock) until it finishes. */
 function play(mod: MiniGameModule<any>, seed: number, oneDay = true) {
@@ -56,6 +57,9 @@ describe('content banks', () => {
     expect(QUIZ.filter((q) => q.cat !== 'geography').length).toBeGreaterThanOrEqual(60);
     expect(new Set(QUIZ.map((q) => q.id)).size).toBe(QUIZ.length);
     for (const q of QUIZ) expect(new Set(q.options).size).toBe(4);
+    expect(HISTORY.length + QUIZ.filter((q) => q.cat === 'history').length).toBeGreaterThanOrEqual(100);
+    expect(new Set([...QUIZ, ...HISTORY].map((q) => q.id)).size).toBe(QUIZ.length + HISTORY.length);
+    for (const q of HISTORY) expect(new Set(q.options).size).toBe(4);
     expect(RARE.length).toBeGreaterThanOrEqual(20);
     expect(new Set(RARE.map((r) => r.id)).size).toBe(RARE.length);
     for (const r of RARE) expect(r.answers.length).toBeGreaterThanOrEqual(6);
@@ -78,8 +82,7 @@ describe.each(NEW)('%s', (id) => {
       expect(mod.isDone(state)).toBe(true);
       const r = mod.result(state);
       expect(r.teams.map((t) => t.teamId).sort()).toEqual(['tA', 'tB']);
-      expect(r.potDelta).toBe(r.teams.reduce((a, t) => a + t.score, 0));
-      expect(r.potDelta).toBeGreaterThanOrEqual(0);
+      expect(r.teams.every((t) => t.score >= 0)).toBe(true);
     }
   });
 
@@ -112,7 +115,7 @@ describe.each(NEW)('%s', (id) => {
     const rng = seededRng(3);
     const now = new Date('2026-12-28T19:00:00Z');
     let state = mod.setup({ participants, teams, rng, now, oneDay: true, usedContent: [] });
-    const action = id === 'coin_pool' ? { type: 'give', coins: 2 } : id === 'rare_finds' ? { type: 'answer', text: 'x' } : { type: 'answer', option: 0 };
+    const action = id === 'rare_finds' ? { type: 'answer', text: 'x' } : { type: 'answer', option: 0 };
     for (const p of ['f1', 't1']) {
       const r = mod.handleAction(state, byId.get(p)!, action, { now, rng, teams });
       if ('error' in r) throw new Error(r.error);
@@ -149,20 +152,6 @@ describe('quiz jam', () => {
   });
 });
 
-describe('coin pool', () => {
-  const mod = MINIGAMES.coin_pool!;
-  it('rejects giving more than your hand and shows only totals', () => {
-    const rng = seededRng(2);
-    const now = new Date();
-    const state = mod.setup({ participants, teams, rng, now, oneDay: true, usedContent: [] });
-    const r = mod.handleAction(state, byId.get('f1')!, { type: 'give', coins: 6 }, { now, rng, teams });
-    expect('error' in r).toBe(true);
-    const view = JSON.stringify(mod.playerView(state, byId.get('f1')!, teams));
-    expect(view).not.toContain('hands');
-    expect(view).not.toContain('gifts');
-  });
-});
-
 describe('mission draw and clock speed (engine)', () => {
   const missionsOf = (seed: number) => {
     const h = new Harness({ name: 'Draw', days: 4, rehearsal: { enabled: true, speed: 60 } }, seed).fill(9).start();
@@ -179,9 +168,9 @@ describe('mission draw and clock speed (engine)', () => {
   });
 
   it('keeps the fixed rotation when shuffle is off', () => {
-    const h = new Harness({ name: 'Fixed', days: 4, miniGames: { shuffle: false, pool: ['vault', 'coin_pool'] } }, 1).fill(9).start();
+    const h = new Harness({ name: 'Fixed', days: 4, miniGames: { shuffle: false, pool: ['vault', 'history_relay'] } }, 1).fill(9).start();
     const ms = h.state.steps.filter((s) => s.kind === 'MINIGAME').map((s) => s.module);
-    expect(ms.slice(0, 4)).toEqual(['vault', 'coin_pool', 'vault', 'coin_pool']);
+    expect(ms.slice(0, 4)).toEqual(['vault', 'history_relay', 'vault', 'history_relay']);
   });
 
   it('host speed-up rescales the running deadline and later windows', () => {

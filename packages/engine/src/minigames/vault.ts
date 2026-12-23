@@ -178,7 +178,7 @@ export const vault: MiniGameModule<VaultState> = {
   id: 'vault',
   name: 'The Vault',
   description:
-    'Your team must crack a 4-digit code. Each of you holds clues, and together the true clues point to exactly one code. But a traitor’s clue may be a lie. You have 3 attempts; every wrong guess costs the pot.',
+    'Your team must crack a 4-digit code. Each of you holds clues, and together the true clues point to exactly one code. But a traitor’s clue may be a lie. You have 3 attempts; every wrong guess costs points.',
   tags: ['remote', 'in_person'],
   minPlayers: 2,
   maxPlayers: 20,
@@ -272,14 +272,11 @@ export const vault: MiniGameModule<VaultState> = {
   },
 
   result(state) {
-    let potDelta = 0;
     const teams = Object.entries(state.teams).map(([teamId, t]) => {
       const wrong = t.guesses.filter((g) => !g.correct).length;
-      const score = (t.solved ? state.successPot : 0) - wrong * state.failPenalty;
-      potDelta += score;
-      return { teamId, success: t.solved, score };
+      return { teamId, success: t.solved, score: (t.solved ? state.successPot : 0) - wrong * state.failPenalty };
     });
-    return { teams, potDelta };
+    return { teams };
   },
 
   botAction(state, viewer: ViewerInfo, rng) {

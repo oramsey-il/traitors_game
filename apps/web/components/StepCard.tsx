@@ -23,7 +23,7 @@ export function StepCard({ s, g, openChannel, openDiary }: { s: ViewerState; g: 
                 <Title sub={s.game.oneDay ? 'One evening. Trust no one.' : `${s.game.steps.filter((x) => x.kind !== 'FINALE').at(-1)?.day ?? ''} days. Trust no one.`}>Welcome to {s.game.name}</Title>
                 <p className="leading-relaxed">
                   Among you are <b>{s.game.traitorCount}</b> traitor{s.game.traitorCount === 1 ? '' : 's'}. Each night they choose someone to murder. Each day, the Faithful gather
-                  at the round table to banish who they suspect. Win missions to grow the pot. If the traitors survive to the end, they take it all.
+                  at the round table to banish who they suspect. Win missions to earn a secret shield against murder, and complete your secret missions for clues. If a traitor survives to the end, the traitors win.
                 </p>
                 <AckButton s={s} g={g} label="I’m ready" kind="INTRO" />
               </Card>
@@ -51,7 +51,14 @@ export function StepCard({ s, g, openChannel, openDiary }: { s: ViewerState; g: 
                 <MissionBody s={s} step={step} g={g} openTeamChat={() => step.myTeamId && openChannel(`team:${step.myTeamId}`)} />
                 {step.result ? (
                   <p className="mt-3 rounded-lg bg-black/30 p-3 text-center">
-                    Mission over. The pot {step.result.potDelta >= 0 ? 'grew by' : 'lost'} <b>{Math.abs(step.result.potDelta)}</b> {s.game.potLabel}.
+                    {step.result.winnerTeamId ? (
+                      <>
+                        Mission over. The <b>{step.teams.find((t) => t.id === step.result!.winnerTeamId)?.name}</b> won. One of them now holds a secret 🛡️ shield
+                        against tonight’s murder. If it’s you, it’s in your diary.
+                      </>
+                    ) : (
+                      'Mission over. No team succeeded, so nobody earned a shield.'
+                    )}
                   </p>
                 ) : null}
               </Card>
@@ -369,15 +376,12 @@ function Finale({ s }: { s: ViewerState }) {
   const o = s.outcome;
   if (!o) return null;
   const sorted = [...s.players].filter((p) => o.roles[p.id]).sort((a, b) => (o.roles[a.id]!.role === 'traitor' ? -1 : 1) - (o.roles[b.id]!.role === 'traitor' ? -1 : 1));
-  const total = Object.values(o.payouts).reduce((a, b) => a + b, 0);
   return (
     <div className="flex flex-col gap-4">
       <section className={`card rise p-6 text-center ${o.winner === 'traitors' ? 'border-traitor/70' : 'border-faithful/70'}`}>
         <p className="text-xs uppercase tracking-[0.4em] text-muted">The game is over</p>
         <p className={`font-display mt-2 text-4xl ${o.winner === 'traitors' ? 'text-traitor' : 'text-faithful'}`}>{o.winner === 'traitors' ? 'The Traitors win' : 'The Faithful win'}</p>
-        <p className="mt-2 text-sm text-muted">
-          Pot: {total} {s.game.potLabel}
-        </p>
+        <p className="mt-2 text-sm text-muted">{o.winners.length ? `Survivors: ${o.winners.map((id) => s.players.find((p) => p.id === id)?.name).join(', ')}` : ''}</p>
       </section>
       <Card>
         <Title>Who was who</Title>
@@ -393,7 +397,7 @@ function Finale({ s }: { s: ViewerState }) {
                 </span>
                 {r.recruitedAtStep !== null ? <span className="text-xs text-muted">recruited</span> : null}
                 <RoleBadge role={r.role} />
-                {o.payouts[p.id] ? <span className="w-14 text-right text-sm text-gold">+{o.payouts[p.id]}</span> : <span className="w-14" />}
+                {o.winners.includes(p.id) ? <span className="w-8 text-right">🏆</span> : <span className="w-8" />}
               </li>
             );
           })}

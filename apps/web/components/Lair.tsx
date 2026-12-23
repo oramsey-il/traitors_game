@@ -65,6 +65,13 @@ export function Lair({ s, g }: { s: ViewerState; g: GameHook }) {
           })}
         </div>
       </Card>
+      {lair.lastBlocked && !night ? (
+        <Card className="border-traitor/40">
+          <Title sub="They held a shield from a mission. Nobody else knows the murder was blocked.">
+            Last night {byId(lair.lastBlocked.targetId)?.name ?? 'your target'} survived
+          </Title>
+        </Card>
+      ) : null}
       {night ? (
         <Card className="border-traitor/40">
           <Title sub="Pick together. Tap again to clear your pick. Nothing happens until the night ends.">Tonight’s murder</Title>

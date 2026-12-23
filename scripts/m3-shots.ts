@@ -37,7 +37,19 @@ for (let i = 0; i < 10; i++) {
 // Challenge: host view, start timer, table screen.
 await page.goto(`${base}/g/${code}`);
 await page.waitForTimeout(1500);
+if (await page.getByRole('button', { name: 'Dismiss' }).count()) await page.getByRole('button', { name: 'Dismiss' }).click();
 await page.screenshot({ path: `${out}/m3-challenge-host.png` });
+// Secret mission handed out with the first mission.
+const hold = page.getByRole('button', { name: /Hold to read your secret mission/ }).first();
+const box = await hold.boundingBox();
+if (!box) errors.push('no secret mission card at the first mission');
+else {
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: `${out}/m3-secret-card-held.png` });
+  await page.mouse.up();
+}
 await page.getByRole('button', { name: /countdown/ }).click();
 await page.waitForTimeout(600);
 await page.getByRole('button', { name: 'Dismiss' }).click();
@@ -71,6 +83,17 @@ await page.waitForTimeout(800);
 const after = await state();
 if (!after.game.steps.some((x: { idx: number; kind: string }) => x.idx > after.game.stepIndex && x.kind === 'MINIGAME')) errors.push('plan edit did not add a mission');
 await page.keyboard.press('Escape');
+await page.waitForTimeout(300);
+// Judge the other teams: the mission ends, the winners get a shield.
+for (const i of [1, 2]) {
+  const lost = page.getByRole('button', { name: 'Lost' }).nth(i);
+  if (await lost.count()) await lost.click();
+  await page.waitForTimeout(300);
+}
+await page.waitForTimeout(800);
+await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+await page.screenshot({ path: `${out}/m3-mission-result.png` });
+await tv.screenshot({ path: `${out}/m3-table-result.png` });
 
 // Finish the challenge and go to night: secret mission card.
 for (let i = 0; i < 90; i++) {
@@ -81,16 +104,7 @@ for (let i = 0; i < 90; i++) {
 }
 await page.waitForTimeout(1500);
 if (await page.getByRole('button', { name: 'Dismiss' }).count()) await page.getByRole('button', { name: 'Dismiss' }).click();
-await page.screenshot({ path: `${out}/m3-secret-card.png` });
-const hold = page.getByRole('button', { name: /Hold/ }).first();
-const box = await hold.boundingBox();
-if (box) {
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.down();
-  await page.waitForTimeout(400);
-  await page.screenshot({ path: `${out}/m3-secret-card-held.png` });
-  await page.mouse.up();
-}
+await page.screenshot({ path: `${out}/m3-night.png` });
 await page.getByRole('button', { name: /Diary/ }).click();
 await page.waitForTimeout(500);
 await page.screenshot({ path: `${out}/m3-diary.png` });

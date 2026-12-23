@@ -28,7 +28,7 @@ export function Vault({ s, step, g, openTeamChat }: { s: ViewerState; step: Mini
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (!confirm(`Try ${guess}? Wrong guesses cost the pot.`)) return;
+    if (!confirm(`Try ${guess}? Wrong guesses cost points.`)) return;
     setBusy(true);
     const r = await g.act({ type: 'MiniGameAction', action: { type: 'guess', code: guess } });
     setBusy(false);

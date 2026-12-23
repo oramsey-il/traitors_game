@@ -7,7 +7,7 @@ import type { MiniGameModule, ModuleEvent, ViewerInfo } from './types';
 /**
  * Rare Finds: each round asks the team to name things from a closed set
  * ("Name a country that borders Germany"). Everyone answers privately.
- * Correct answers score by rarity (1, 2 or 3 coins), but each answer only
+ * Correct answers score by rarity (1, 2 or 3 points), but each answer only
  * counts once per team, so the team must spread out. A traitor sabotages by
  * quietly doubling up or giving a near-miss.
  */
@@ -176,14 +176,12 @@ export const rareFinds: MiniGameModule<RareState> = {
   },
 
   result(state) {
-    let potDelta = 0;
     const teams = Object.entries(state.teams).map(([teamId, t]) => {
       const score = t.results.reduce((a, r) => a + r.points, 0);
-      potDelta += score;
-      // "Success" = averaging at least 1.5 coins per member per round.
+      // "Success" = averaging at least 1.5 points per member per round.
       return { teamId, success: score * 2 >= t.promptIds.length * t.memberIds.length * 3, score };
     });
-    return { teams, potDelta };
+    return { teams };
   },
 
   botAction(state, viewer: ViewerInfo, rng) {

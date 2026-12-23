@@ -6,70 +6,6 @@ import { perturb, simulateGame } from './simulate';
 const view = (h: Harness, id: string | null) =>
   project(h.state, id ? { kind: 'player', playerId: id } : { kind: 'table' }, { serverNow: h.now, lastSeq: 0 });
 
-describe('secret missions (decoy cards)', () => {
-  it('every player gets one card at once; traitors real, others decoys; nobody sees anyone else’s', () => {
-    const h = new Harness({ name: 'Cards', days: 4 }, 3).fill(9).start();
-    h.run({ type: 'SendSecretMissions', actorId: h.hostId });
-    const batch = h.state.secretMissions!.at(-1)!;
-    expect(Object.keys(batch.cards).sort()).toEqual(h.alive().sort());
-    for (const id of h.alive()) expect(batch.cards[id]!.real).toBe(h.state.roles[id]!.role === 'traitor');
-    const shapes = new Set<string>();
-    for (const id of h.alive()) {
-      const v = view(h, id);
-      expect(v.secretMissions).toHaveLength(1);
-      expect(v.secretMissions![0]!.text).toBe(batch.cards[id]!.text);
-      shapes.add(JSON.stringify(Object.keys(v.secretMissions![0]!).sort()));
-      // Another player's text never appears in my view.
-      const other = h.alive().find((x) => x !== id && batch.cards[x]!.text !== batch.cards[id]!.text);
-      if (other) expect(JSON.stringify(v)).not.toContain(batch.cards[other]!.text);
-    }
-    expect(shapes.size).toBe(1);
-    expect(view(h, null).secretMissions).toBeNull();
-    // Only public, identical events went out.
-    const sent = h.events.filter((e) => e.type === 'SECRET_MISSIONS_SENT' || e.type === 'SYNC_BUZZ');
-    expect(sent.every((e) => e.audience.kind === 'public')).toBe(true);
-  });
-
-  it('non-hosts cannot send them; players tick off only their own', () => {
-    const h = new Harness({ name: 'Cards', days: 4 }, 4).fill(9).start();
-    expect(h.run({ type: 'SendSecretMissions', actorId: 'p1' }, false).ok).toBe(false);
-    h.run({ type: 'SendSecretMissions', actorId: h.hostId });
-    const id = h.state.secretMissions![0]!.id;
-    h.run({ type: 'CompleteSecretMission', actorId: 'p2', batchId: id });
-    expect(view(h, 'p2').secretMissions![0]!.done).toBe(true);
-    expect(view(h, 'p3').secretMissions![0]!.done).toBe(false);
-    expect(h.events.filter((e) => e.type === 'SECRET_MISSION_DONE').every((e) => e.audience.kind === 'players' && e.audience.ids.join() === 'p2')).toBe(true);
-  });
-
-  it('a 1-day game hands out cards automatically when night falls', () => {
-    const h = new Harness({ name: 'Evening', days: 1 }, 5).fill(9).start();
-    h.advanceTo('NIGHT');
-    expect(h.state.secretMissions).toHaveLength(1);
-    expect(view(h, null).game.buzz?.card).toBe('A secret mission has arrived.');
-  });
-
-  it('a game saved before M3 (no inPerson config) still reaches night and plays on', () => {
-    const h = new Harness({ name: 'Old save', days: 1 }, 7).fill(9).start();
-    delete (h.state.config as { inPerson?: unknown }).inPerson;
-    h.advanceTo('NIGHT');
-    expect(h.state.secretMissions ?? []).toHaveLength(0);
-    h.run({ type: 'SendSecretMissions', actorId: h.hostId });
-    expect(h.state.secretMissions).toHaveLength(1);
-  });
-
-  it('a perturbed secret never changes anyone’s view', () => {
-    const h = new Harness({ name: 'Cards', days: 4 }, 6).fill(9).start();
-    h.run({ type: 'SendSecretMissions', actorId: h.hostId });
-    const rng = seededRng(1);
-    for (const id of [...h.alive(), null]) {
-      const before = JSON.stringify(view(h, id));
-      const p = perturb(h.state, id, rng);
-      const after = JSON.stringify(project(p, id ? { kind: 'player', playerId: id } : { kind: 'table' }, { serverNow: h.now, lastSeq: 0 }));
-      expect(after).toBe(before);
-    }
-  });
-});
-
 describe('buzz cards', () => {
   it('the host card reaches every phone and the table identically', () => {
     const h = new Harness({ name: 'Buzz', days: 4 }, 2).fill(9).start();
@@ -89,7 +25,7 @@ describe('in-person challenge', () => {
   const P = (id: string, traitor = false, isHost = false) => ({ playerId: id, name: id, role: traitor ? ('traitor' as const) : ('faithful' as const), isGhost: false, canSabotage: traitor, isHost });
   const ps = [P('h', false, true), P('t1', true), P('f1'), P('f2'), P('f3')];
 
-  it('only the host runs it; notes are private; winners fill the pot', () => {
+  it('only the host runs it; notes are private; winners score', () => {
     const rng = seededRng(1);
     const now = new Date();
     let st = mod.setup({ participants: ps, teams, rng, now, oneDay: true, usedContent: [] });
@@ -108,10 +44,13 @@ describe('in-person challenge', () => {
       st = r.state;
     }
     expect(mod.isDone(st)).toBe(true);
-    expect(mod.result(st).potDelta).toBe(20);
+    expect(mod.result(st).teams).toEqual([
+      { teamId: 'tA', success: true, score: 20 },
+      { teamId: 'tB', success: false, score: 0 },
+    ]);
   });
 
-  it('full games with the challenge and night cards keep every invariant and leak nothing', () => {
+  it('full games with the challenge keep every invariant and leak nothing', () => {
     for (const seed of [11, 12, 13]) {
       const r = simulateGame({
         seed,
@@ -121,7 +60,7 @@ describe('in-person challenge', () => {
       });
       expect(r.errors).toEqual([]);
       expect(r.finished).toBe(true);
-      expect(r.state.secretMissions?.length ?? 0).toBeGreaterThan(0);
+      expect(r.state.secretTasks?.length ?? 0).toBeGreaterThan(0);
     }
   });
 });
@@ -131,7 +70,7 @@ describe('live plan editor', () => {
   const keepAll = (h: Harness) => h.state.steps.slice(h.state.stepIndex + 1).map((s) => ({ keep: s.idx }));
 
   it('lets the host add a round before the endgame and choose its mission', () => {
-    const h = new Harness({ name: 'Edit', days: 1, singleDay: { rounds: 1 } }, 1).fill(9).start();
+    const h = new Harness({ name: 'Edit', days: 1, singleDay: { rounds: 1 }, miniGames: { pool: ['vault'] } }, 1).fill(9).start();
     h.advanceTo('MINIGAME');
     const keep = keepAll(h);
     const endIdx = keep.length - 1;

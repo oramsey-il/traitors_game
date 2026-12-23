@@ -133,13 +133,6 @@ export function HostPanel({ s, g, open, onClose }: { s: ViewerState; g: GameHook
               <input className="input flex-1 text-sm" value={card} maxLength={140} onChange={(e) => setCard(e.target.value)} placeholder="Your own card (optional)" aria-label="Buzz card" />
               <button className="btn btn-ghost px-3 text-sm">Buzz</button>
             </form>
-            <button
-              className="btn btn-ghost mt-2 w-full text-sm"
-              disabled={s.game.status !== 'running'}
-              onClick={() => confirm('Send everyone a secret mission card now? Traitors get real ones, everyone else decoys.') && run({ type: 'SendSecretMissions' }, 'Secret missions sent')}
-            >
-              Send secret missions
-            </button>
           </div>
           <div className="rounded-xl bg-black/20 p-3">
             <p className="text-sm">

@@ -92,21 +92,41 @@ export interface MiniGameRun {
   state: unknown;
   teams: Team[];
   status: 'active' | 'done';
-  result: { teams: Array<{ teamId: string; success: boolean; score: number }>; potDelta: number } | null;
+  result: { teams: Array<{ teamId: string; success: boolean; score: number }>; winnerTeamId: string | null } | null;
 }
 
-export interface SecretBatch {
+export type SecretTaskKind = 'team_win' | 'vote_for' | 'rally' | 'shun' | 'match' | 'few_votes';
+
+/**
+ * A secret mission (section 12.2, reworked): private to its holder, checked
+ * by the game when the mission it names (or the next round table) closes.
+ */
+export interface SecretTask {
   id: string;
-  sentAt: string;
-  stepIdx: number;
-  cards: Record<string, { text: string; real: boolean }>;
-  done: Record<string, string>;
+  playerId: string;
+  kind: SecretTaskKind;
+  /** The player the task names, if any. */
+  targetId: string | null;
+  /** Checked when the next step of this kind closes. */
+  checkAt: 'MINIGAME' | 'ROUNDTABLE';
+  text: string;
+  dealtAtStep: number;
+  status: 'active' | 'succeeded' | 'failed';
+  /** The clue (faithful) or shield intel (traitor) earned on success. */
+  reward: string | null;
+  resolvedAt: string | null;
+}
+
+/** A mission shield: protects its holder from murder until the next night is over. */
+export interface Shield {
+  playerId: string;
+  grantedAtStep: number;
 }
 
 export interface Outcome {
   winner: 'faithful' | 'traitors';
   reason: string;
-  payouts: Record<string, number>;
+  winners: string[];
 }
 
 export interface GameState {
@@ -136,16 +156,22 @@ export interface GameState {
   endgame: EndgameState | null;
   minigame: MiniGameRun | null;
   offers: RecruitOffer[];
-  pot: number;
-  potLedger: Array<{ delta: number; reason: string; stepIdx: number; at: string }>;
   extraLoops: number;
   gamesOnly: boolean;
   /** Host clock acceleration: deadlines run this many times faster (1 = real time). */
   speed?: number;
   /** Mission content (question and prompt ids) already used in this game. */
   usedContent?: string[];
-  /** Secret mission card batches (section 12.2), newest last. Cards are private to their holder. */
-  secretMissions?: SecretBatch[];
+  /** Secret missions, private to their holders. */
+  secretTasks?: SecretTask[];
+  /** Which mission deal (0 = first mission) each player's secret missions are handed out at. */
+  secretPlan?: Record<string, number[]>;
+  /** How many missions have started so far (the deal counter for secretPlan). */
+  missionDeals?: number;
+  /** Active shields, cleared when a night is resolved. Private to their holders. */
+  shields?: Shield[];
+  /** The traitors' unanimous target was shielded last night (traitors only). */
+  lastBlocked?: { nightStepIdx: number; targetId: string } | null;
   /** Latest synchronised buzz card (public). */
   lastBuzz?: { id: string; at: string; card: string | null } | null;
   idCounter: number;

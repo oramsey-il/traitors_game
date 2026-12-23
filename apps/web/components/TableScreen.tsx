@@ -87,7 +87,7 @@ export function TableScreen({ code, token }: { code: string; token: string }) {
           ) : null}
           {!lobby ? (
             <p className="text-2xl text-muted">
-              {s.game.aliveCount} alive · {s.game.pot} {s.game.potLabel}
+              {s.game.aliveCount} alive
             </p>
           ) : null}
           <button className="mt-2 text-sm text-muted underline" onClick={() => setSoundOn((x) => !x)}>
@@ -207,7 +207,7 @@ function Stage({ s, byId, now }: { s: ViewerState; byId: (id: string | null) => 
                       return p ? <Avatar key={id} p={p} size={44} /> : null;
                     })}
                   </div>
-                  <p className="mt-3 text-2xl">{res ? `+${res.score} ${s.game.potLabel}` : teamProgress(sm)}</p>
+                  <p className="mt-3 text-2xl">{res ? (st.result?.winnerTeamId === t.id ? `🏆 ${res.score} points · a shield` : `${res.score} points`) : teamProgress(sm)}</p>
                 </div>
               );
             })}

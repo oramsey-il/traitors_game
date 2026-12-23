@@ -89,13 +89,8 @@ export const challenge: MiniGameModule<ChallengeState> = {
   },
 
   result(state) {
-    let potDelta = 0;
-    const teams = Object.entries(state.results).map(([teamId, won]) => {
-      const score = won ? state.successPot : 0;
-      potDelta += score;
-      return { teamId, success: !!won, score };
-    });
-    return { teams, potDelta };
+    const teams = Object.entries(state.results).map(([teamId, won]) => ({ teamId, success: !!won, score: won ? state.successPot : 0 }));
+    return { teams };
   },
 
   botAction(state, viewer: ViewerInfo, rng) {

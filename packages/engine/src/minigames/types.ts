@@ -40,7 +40,6 @@ export interface TickCtx {
 
 export interface MiniGameResult {
   teams: Array<{ teamId: string; success: boolean; score: number }>;
-  potDelta: number;
 }
 
 export type ModuleEvent = Omit<EngineEvent, 'audience'> & { audience: EngineEvent['audience'] };

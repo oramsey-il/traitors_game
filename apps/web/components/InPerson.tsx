@@ -4,16 +4,15 @@ import { useEffect, useRef, useState } from 'react';
 import type { ViewerState } from '@traitors/shared';
 import { type GameHook, buzz, useLocal, useNow } from '@/lib/client';
 import { Lair } from './Lair';
-import { Card, PlayerPicker, Title, toast } from './ui';
+import { Card, PlayerPicker, Title } from './ui';
 
 type Mission = NonNullable<ViewerState['secretMissions']>[number];
 
 /**
- * A secret mission card (section 12.2). Identical on every phone: the text
- * only shows while your finger is down, so a glance over a shoulder reveals
- * nothing, and the card never says whether it is real or a decoy.
+ * A secret mission card. The text only shows while your finger is down, so a
+ * glance over a shoulder reveals nothing; the game checks it by itself.
  */
-export function SecretMissionCard({ m, g }: { m: Mission; g: GameHook }) {
+export function SecretMissionCard({ m }: { m: Mission }) {
   const [held, setHeld] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hold = () => {
@@ -22,31 +21,43 @@ export function SecretMissionCard({ m, g }: { m: Mission; g: GameHook }) {
     timer.current = setTimeout(() => setHeld(false), 6000);
   };
   const release = () => setHeld(false);
+  const when = m.checkAt === 'MINIGAME' ? 'when this mission ends' : 'at the next round table';
+  const sub =
+    m.status === 'active'
+      ? `Hold to read. The game checks it ${when}. Succeed and you earn a secret clue.`
+      : m.status === 'succeeded'
+        ? 'Done! Hold to read what you earned.'
+        : 'Not this time. No clue.';
   return (
-    <Card className="border-gold/50">
-      <Title sub={m.done ? 'Done. Keep it to yourself.' : 'Hold to read. Tap Done when you have finished.'}>Secret mission</Title>
+    <Card className={m.status === 'active' ? 'border-gold/50' : ''}>
+      <Title sub={sub}>{m.status === 'succeeded' ? 'Secret mission complete' : m.status === 'failed' ? 'Secret mission failed' : 'Secret mission'}</Title>
       <button
         type="button"
         aria-label="Hold to read your secret mission"
-        className="flex min-h-[96px] w-full select-none items-center justify-center rounded-xl bg-black/40 p-4 text-center"
+        className="flex min-h-[96px] w-full select-none flex-col items-center justify-center gap-3 rounded-xl bg-black/40 p-4 text-center"
         onPointerDown={hold}
         onPointerUp={release}
         onPointerLeave={release}
         onContextMenu={(e) => e.preventDefault()}
       >
-        {held ? <span className="font-display text-xl leading-snug">{m.text}</span> : <span className="text-muted">🤫 Hold here</span>}
+        {held ? (
+          <>
+            <span className={`font-display text-xl leading-snug ${m.status === 'failed' ? 'text-muted line-through' : ''}`}>{m.text}</span>
+            {m.reward ? <span className="font-display text-lg leading-snug text-gold">{m.reward}</span> : null}
+          </>
+        ) : (
+          <span className="text-muted">🤫 Hold here</span>
+        )}
       </button>
-      {!m.done ? (
-        <button
-          className="btn btn-ghost mt-3 w-full"
-          onClick={async () => {
-            const r = await g.act({ type: 'CompleteSecretMission', batchId: m.batchId });
-            if (!r.ok) toast(r.error);
-          }}
-        >
-          Done
-        </button>
-      ) : null}
+    </Card>
+  );
+}
+
+/** Your shield, inside the Diary so the Game tab looks the same on every phone. */
+function ShieldNote() {
+  return (
+    <Card className="border-faithful/60">
+      <Title sub="Only you know. If the traitors choose you tonight, you survive. It ends when the night is over.">🛡️ You hold a shield</Title>
     </Card>
   );
 }
@@ -118,13 +129,14 @@ export function Diary({ s, g }: { s: ViewerState; g: GameHook }) {
   const missions = [...(s.secretMissions ?? [])].reverse();
   return (
     <div className="flex flex-col gap-4">
+      {s.myShield ? <ShieldNote /> : null}
       {s.lair ? <Lair s={s} g={g} /> : <Hunches s={s} />}
       {missions.length ? (
         <Card className="border-traitor/40">
-          <Title sub="Hold a card to read it again.">Your secret missions</Title>
+          <Title sub="Hold a card to read it again. Clues are true, but they never name a traitor outright.">Your secret missions</Title>
           <div className="flex flex-col gap-3">
             {missions.map((m) => (
-              <SecretMissionCard key={m.batchId} m={m} g={g} />
+              <SecretMissionCard key={m.id} m={m} />
             ))}
           </div>
         </Card>

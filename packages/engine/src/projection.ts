@@ -101,8 +101,6 @@ export function project(
       round: st?.round ?? null,
       stepIndex: s.stepIndex,
       steps,
-      pot: s.pot,
-      potLabel: s.config.pot.unitLabel,
       paused: s.status === 'paused',
       openedAt: s.stepOpenedAt,
       closesAt: s.stepClosesAt,
@@ -131,10 +129,11 @@ export function project(
     step: stepView(s, meVisible ?? null),
     lair: iAmTraitor ? lairView(s, meVisible!, traitorIds!) : null,
     secretMissions: meVisible
-      ? (s.secretMissions ?? [])
-          .filter((b) => b.cards[meVisible.id])
-          .map((b) => ({ batchId: b.id, text: b.cards[meVisible.id]!.text, sentAt: b.sentAt, done: !!b.done[meVisible.id] }))
+      ? (s.secretTasks ?? [])
+          .filter((t) => t.playerId === meVisible.id)
+          .map((t) => ({ id: t.id, text: t.text, status: t.status, checkAt: t.checkAt, reward: t.reward }))
       : null,
+    myShield: !!meVisible && (s.shields ?? []).some((x) => x.playerId === meVisible.id),
     traitors: traitorIds,
     channels: meVisible ? channelsFor(s, meVisible.id) : [],
     outcome: finished ? outcomeView(s, opts.verifyCommitment) : null,
@@ -205,7 +204,7 @@ function stepView(s: GameState, me: PlayerState | null): StepView | null {
         myTeamId: myTeam?.id ?? null,
         status: mg.status,
         view: mod.playerView(mg.state, vi, mg.teams),
-        result: mg.result ? { teams: mg.result.teams.map((t) => ({ ...t })), potDelta: mg.result.potDelta } : null,
+        result: mg.result ? { teams: mg.result.teams.map((t) => ({ ...t })), winnerTeamId: mg.result.winnerTeamId ?? null } : null,
       };
     }
     case 'ENDGAME_DECISION': {
@@ -232,6 +231,7 @@ function lairView(s: GameState, me: PlayerState, traitorIds: string[]): LairView
   const only = (picks: Record<string, string | null>) => Object.fromEntries(alive.map((id) => [id, picks[id] ?? null]));
   return {
     traitorIds: [...traitorIds],
+    lastBlocked: s.lastBlocked ? { targetId: s.lastBlocked.targetId } : null,
     canAct: isAlive(me),
     night: night
       ? {
@@ -255,7 +255,7 @@ function outcomeView(s: GameState, verify?: (canonical: string, salt: string) =>
     winner: s.outcome.winner,
     reason: s.outcome.reason,
     roles: Object.fromEntries(Object.entries(s.roles).map(([id, r]) => [id, { role: r.role, originalRole: r.originalRole, recruitedAtStep: r.recruitedAtStep }])),
-    payouts: { ...s.outcome.payouts },
+    winners: [...(s.outcome.winners ?? [])],
     commitment: c ? { hash: c.hash, salt: c.salt, verified: verify ? verify(c.canonical, c.salt) === c.hash : false } : null,
   };
 }

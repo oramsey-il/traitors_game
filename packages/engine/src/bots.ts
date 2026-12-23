@@ -18,8 +18,6 @@ export function botCommand(s: GameState, botId: string, rng: Rng): Command | nul
 
   const offer = s.offers.find((o) => o.targetId === botId && o.status === 'pending' && o.expiresAt);
   if (offer && isAlive(me)) return { type: 'RespondRecruitOffer', actorId: botId, offerId: offer.id, accept: rng.int(2) === 0 };
-  const card = s.secretMissions?.at(-1);
-  if (card?.cards[botId] && !card.done[botId] && rng.int(4) === 0) return { type: 'CompleteSecretMission', actorId: botId, batchId: card.id };
 
   switch (st.kind) {
     case 'INTRO':

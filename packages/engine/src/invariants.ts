@@ -29,7 +29,10 @@ export function checkInvariants(s: GameState): string[] {
   const alive = s.players.filter(isAlive).length;
   const accounted = s.players.filter((p) => ['alive', 'banished', 'murdered', 'removed'].includes(p.status)).length;
   if (alive > accounted) errors.push('alive count inconsistent');
-  if (s.pot < 0) errors.push('negative pot');
+  const perPlayer = new Map<string, number>();
+  for (const t of s.secretTasks ?? []) perPlayer.set(t.playerId, (perPlayer.get(t.playerId) ?? 0) + 1);
+  if ([...perPlayer.values()].some((n) => n > 2)) errors.push('more than 2 secret missions for a player');
+  if ((s.shields ?? []).some((x) => !s.players.some((p) => p.id === x.playerId))) errors.push('shield for unknown player');
   return errors;
 }
 

@@ -150,35 +150,30 @@ export const GameConfig = z.object({
     .object({
       canVote: z.literal(false).default(false),
       traitorGhostsSabotage: z.boolean().default(false),
-      countTowardPot: z.boolean().default(true),
     })
     .prefault({}),
 
-  pot: z
-    .object({ enabled: z.boolean().default(true), unitLabel: z.string().max(20).default('coins') })
+  /** What winning matters for (replaces the old coin pot). */
+  advantages: z
+    .object({
+      /** The winning team of each mission: one random living member gets a secret shield against the next murder. */
+      shields: z.boolean().default(true),
+      /** Everyone gets 1–2 secret missions the game checks; success earns a clue (faithful) or shield intel (traitors). */
+      secretMissions: z.boolean().default(true),
+    })
     .prefault({}),
 
   chat: ChatConfig.prefault({}),
   schedule: ScheduleConfig.prefault({}),
   miniGames: z
     .object({
-      pool: z.array(z.string()).default(['vault', 'quiz_relay', 'atlas_relay', 'rare_finds', 'coin_pool']),
+      pool: z.array(z.string()).default(['vault', 'quiz_relay', 'atlas_relay', 'history_relay', 'rare_finds']),
       /** Draw missions at random from the pool when the game starts, for replayability. */
       shuffle: z.boolean().default(true),
       teamSize: z
         .object({ target: z.number().int().min(1).default(3), min: z.number().int().min(1).default(2) })
         .prefault({}),
       traitorPlacement: z.enum(['spread', 'random', 'together']).default('spread'),
-    })
-    .prefault({}),
-
-  inPerson: z
-    .object({
-      /** Every phone gets a secret mission card when night falls (section 12.9). Default on for 1-day games. */
-      secretMissionsAtNight: z.boolean().default(false),
-      /** Optional replacement card banks; `{name}` becomes a player's name. */
-      decoyCards: z.array(z.string().min(5).max(200)).max(100).optional(),
-      traitorCards: z.array(z.string().min(5).max(200)).max(100).optional(),
     })
     .prefault({}),
 
@@ -207,9 +202,6 @@ export function parseConfig(raw: unknown): GameConfigT {
     const recruitment: Loose = isObj(input.recruitment) ? input.recruitment : {};
     if (recruitment.offerTimeoutMinutes === undefined) recruitment.offerTimeoutMinutes = 10;
     input.recruitment = recruitment;
-    const inPerson: Loose = isObj(input.inPerson) ? input.inPerson : {};
-    if (inPerson.secretMissionsAtNight === undefined) inPerson.secretMissionsAtNight = true;
-    input.inPerson = inPerson;
   }
   return GameConfig.parse(input);
 }

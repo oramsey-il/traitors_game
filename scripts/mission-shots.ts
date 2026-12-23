@@ -6,7 +6,7 @@
 import { type Page, chromium, devices } from '@playwright/test';
 
 const [base = 'http://localhost:3000', key = '', out = './shots'] = process.argv.slice(2);
-const MODULES = ['quiz_relay', 'atlas_relay', 'rare_finds', 'coin_pool'];
+const MODULES = ['quiz_relay', 'atlas_relay', 'history_relay', 'rare_finds'];
 const errors: string[] = [];
 const browser = await chromium.launch();
 const watch = (page: Page, label: string) => {
@@ -37,12 +37,11 @@ for (const mod of MODULES) {
   await page.screenshot({ path: `${out}/${mod}-1.png` });
 
   // Play one move through the real UI.
-  if (mod === 'quiz_relay' || mod === 'atlas_relay') await page.locator('button:has(span.font-mono)').first().click();
+  if (mod === 'quiz_relay' || mod === 'atlas_relay' || mod === 'history_relay') await page.locator('button:has(span.font-mono)').first().click();
   if (mod === 'rare_finds') {
     await page.getByLabel('Your answer').fill('France');
     await page.getByRole('button', { name: /Send|Change/ }).click();
   }
-  if (mod === 'coin_pool') await page.getByRole('button', { name: /Put \d+ in the pool/ }).click();
   await page.waitForTimeout(4000);
   await page.screenshot({ path: `${out}/${mod}-2.png` });
 

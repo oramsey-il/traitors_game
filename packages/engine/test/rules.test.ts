@@ -257,18 +257,15 @@ describe('endings', () => {
     expect(h.state.steps.filter((s) => s.kind === 'NIGHT').every((s) => s.status === 'skipped')).toBe(true);
   });
 
-  it('endgame: all END finishes; pot is paid to the winners', () => {
+  it('endgame: all END finishes; the winning side’s survivors are listed', () => {
     const h = new Harness(oneDay, 23).fill(9).start();
-    h.state.pot = 100;
     h.advanceTo('ENDGAME_DECISION');
     for (const id of h.alive()) h.run({ type: 'CastEndgameVote', actorId: id, choice: 'END' });
     expect(h.state.endgame!.result!.decision).toBe('end');
     h.advance();
     expect(h.state.status).toBe('finished');
     const winners = h.state.outcome!.winner === 'traitors' ? h.traitors() : h.faithful();
-    const paid = Object.values(h.state.outcome!.payouts).reduce((a, b) => a + b, 0);
-    expect(Object.keys(h.state.outcome!.payouts).sort()).toEqual(winners.sort());
-    expect(paid).toBe(h.state.pot);
+    expect(h.state.outcome!.winners.slice().sort()).toEqual(winners.sort());
   });
 
   it('endgame: CONTINUE appends a loop; loops are capped', () => {

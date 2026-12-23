@@ -84,6 +84,6 @@ describe('vault module', () => {
     }
     expect(state.teams.tB!.failed).toBe(true);
     expect(vault.isDone(state)).toBe(true);
-    expect(vault.result(state).potDelta).toBe(30 - 5 - 15);
+    expect(vault.result(state).teams.find((t) => t.teamId === 'tB')!.score).toBe(-15);
   });
 });

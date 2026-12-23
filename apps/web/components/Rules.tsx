@@ -12,7 +12,9 @@ export function RulesText({ s }: { s: ViewerState }) {
         other. The Faithful know nothing.
       </p>
       <p>
-        <b className="text-gold">Missions.</b> Teams play missions to build the pot. A traitor on your team may quietly sabotage it, and their clues may lie.
+        <b className="text-gold">Missions.</b> Teams compete in missions. The best team that succeeds wins, and one of its living members, chosen at random, gets a secret 🛡️
+        shield: if the traitors pick them that night, they survive. Nobody else is told who has it, and the morning just says nobody died. A traitor on your team may
+        quietly sabotage, and their clues may lie.
       </p>
       <p>
         <b className="text-gold">The round table.</b> Everyone alive votes in secret to banish one player. You can change your vote until it closes. Votes are read out one by one.
@@ -27,15 +29,16 @@ export function RulesText({ s }: { s: ViewerState }) {
       </p>
       <p>
         <b className="text-gold">The endgame.</b> On the last day the living vote to end the game or banish again. It ends only if everyone votes to end. If any traitor is still alive
-        when it ends, the traitors take the pot. If none are left, the surviving Faithful share it.
+        when it ends, the traitors win. If none are left, the Faithful win.
       </p>
       <p>
         <b className="text-gold">Ghosts.</b> Banished and murdered players keep playing missions and talk in the graveyard, but cannot vote. Ghosts promise not to reveal anything to
         the living.
       </p>
       <p>
-        <b className="text-gold">Secret missions.</b> Sometimes every phone gets a secret mission card at once. Everyone gets one, so having one proves nothing. Most are harmless
-        decoys; the traitors’ cards are real. Hold to read it, then do it quietly.
+        <b className="text-gold">Secret missions.</b> Everyone gets one when the first mission starts, and some of you get a second later; nobody gets more than two. The
+        game checks them itself, at the mission or the next round table (for example “vote for Sam” or “make sure nobody votes for Alex”). Succeed and you get a true clue
+        about a traitor, such as how one of them voted. Traitors get them too, so having one proves nothing.
       </p>
       <p>
         <b className="text-gold">Diary.</b> Your private notes and hunches stay on this phone. Traitors plan in the same tab. Tap the game name three times to hide the screen behind

@@ -65,7 +65,7 @@ export function GameApp({ code }: { code: string }) {
   const step = s.game.steps[s.game.stepIndex];
   const remaining = s.game.closesAt && now ? new Date(s.game.closesAt).getTime() - now : null;
   const unreadTotal = s.channels.filter((c) => c.id !== 'traitors').reduce((a, c) => a + (g.unread[c.id] ?? 0), 0);
-  const latestMission = s.secretMissions?.at(-1);
+  const activeMissions = (s.secretMissions ?? []).filter((m) => m.status === 'active');
   const chatChannels = s.channels.filter((c) => c.id !== 'traitors' || s.game.status === 'finished');
 
   const tabs: Array<{ id: Tab; label: string; icon: string; badge?: number }> = [
@@ -101,7 +101,7 @@ export function GameApp({ code }: { code: string }) {
                     {s.game.paused ? '⏸' : formatRemaining(remaining)}
                   </p> : null}
                 <p className="text-muted">
-                  {s.game.aliveCount} alive · {s.game.pot} {s.game.potLabel}
+                  {s.game.aliveCount} alive
                 </p>
               </div>
             ) : null}
@@ -117,7 +117,7 @@ export function GameApp({ code }: { code: string }) {
       </header>
 
       <main className="flex-1 px-4 pb-28 pt-4">
-        {tab === 'game' && !lobby && latestMission && !latestMission.done ? <SecretMissionCard m={latestMission} g={g} /> : null}
+        {tab === 'game' && !lobby ? activeMissions.map((m) => <SecretMissionCard key={m.id} m={m} />) : null}
         {tab === 'game' ? lobby ? <Lobby s={s} g={g} /> : <StepCard s={s} g={g} openChannel={(id) => { setChannel(id); setTab('chat'); }} openDiary={() => setTab('diary')} /> : null}
         {tab === 'chat' ? (
           <div className="flex flex-col gap-2">

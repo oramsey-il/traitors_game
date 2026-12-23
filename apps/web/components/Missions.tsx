@@ -15,11 +15,10 @@ export function MissionBody(props: Props) {
       return <Vault {...props} />;
     case 'quiz_relay':
     case 'atlas_relay':
+    case 'history_relay':
       return <QuizMission {...props} />;
     case 'rare_finds':
       return <RareMission {...props} />;
-    case 'coin_pool':
-      return <CoinMission {...props} />;
     case 'challenge':
       return <ChallengeMission {...props} />;
     default:
@@ -234,7 +233,7 @@ function RareMission(props: Props) {
           <LockTimer at={cur.locksAt} g={g} />
         </div>
       ) : (
-        <p className="rounded-xl bg-black/25 p-4 text-center font-display text-xl">Your team scored {total} coins</p>
+        <p className="rounded-xl bg-black/25 p-4 text-center font-display text-xl">Your team scored {total} points</p>
       )}
       {[...v.history].reverse().map((h, i) => (
         <div key={i} className="rounded-xl bg-black/20 p-3 text-sm">
@@ -268,93 +267,6 @@ function RareMission(props: Props) {
 }
 
 // ---------------------------------------------------------------------------
-// Coin Pool
-// ---------------------------------------------------------------------------
-
-interface CoinView {
-  teamId: string | null;
-  rounds: number;
-  multiplier: number;
-  current: { round: number; myHand: number; myGift: number | null; givenIds: string[]; locksAt: string | null } | null;
-  totals: number[];
-  pool: number | null;
-  summary: Array<{ teamId: string; round: number; pool: number; done: boolean }>;
-}
-
-function CoinMission(props: Props) {
-  const { step, g } = props;
-  const v = step.view as CoinView;
-  const { busy, act } = useAct(g);
-  const [coins, setCoins] = useState<number | null>(null);
-  if (!v.teamId) return <Watching />;
-  const cur = v.current;
-  const chosen = coins ?? cur?.myHand ?? 0;
-
-  return (
-    <div className="flex flex-col gap-3">
-      <TeamHeader {...props} ticks={cur?.givenIds} />
-      {cur ? (
-        <div className="rounded-xl border border-gold/40 bg-gold/5 p-3 text-center">
-          <p className="text-xs uppercase tracking-widest text-gold">
-            Round {cur.round + 1} of {v.rounds}
-          </p>
-          <p className="mt-2 font-display text-xl">You were dealt {cur.myHand} coins</p>
-          <p className="mt-1 text-2xl tracking-widest">{'🪙'.repeat(cur.myHand)}</p>
-          {cur.myGift === null ? (
-            <>
-              <div className="mt-3 flex justify-center gap-1.5">
-                {Array.from({ length: cur.myHand + 1 }, (_, n) => (
-                  <button
-                    key={n}
-                    onClick={() => setCoins(n)}
-                    className={`h-11 w-11 rounded-full border font-display text-lg ${chosen === n ? 'border-gold bg-gold/25' : 'border-white/10 bg-black/25'}`}
-                  >
-                    {n}
-                  </button>
-                ))}
-              </div>
-              <button
-                className="btn btn-gold mt-3 w-full"
-                disabled={busy}
-                onClick={async () => {
-                  if (await act({ type: 'give', coins: chosen })) setCoins(null);
-                }}
-              >
-                Put {chosen} in the pool
-              </button>
-            </>
-          ) : (
-            <p className="mt-3 text-sm text-muted">You put in {cur.myGift}. Waiting for your team.</p>
-          )}
-          <LockTimer at={cur.locksAt} g={g} />
-        </div>
-      ) : null}
-      <div className="rounded-xl bg-black/20 p-3 text-sm">
-        <p className="text-muted">Only totals are ever shown. The pool grows ×{v.multiplier} into the prize pot.</p>
-        <ul className="mt-1">
-          {v.totals.map((t, i) => (
-            <li key={i} className="flex justify-between">
-              <span>Round {i + 1}</span>
-              <span className="font-display">{t} coins</span>
-            </li>
-          ))}
-        </ul>
-        <p className="mt-1 flex justify-between border-t border-white/10 pt-1 font-display text-gold">
-          <span>Pool so far</span>
-          <span>{v.pool ?? 0}</span>
-        </p>
-      </div>
-      <div className="flex flex-wrap gap-2 text-xs text-muted">
-        {v.summary.map((t) => (
-          <span key={t.teamId} className="rounded-full bg-black/30 px-2 py-1">
-            {teamName(step, t.teamId)}: {t.pool}
-            {t.done ? ' ✓' : ''}
-          </span>
-        ))}
-      </div>
-    </div>
-  );
-}
 
 // ---------------------------------------------------------------------------
 // In-person challenge (host-run)

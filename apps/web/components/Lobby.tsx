@@ -167,7 +167,6 @@ function Settings({ s, g }: { s: ViewerState; g: GameHook }) {
       delete next.schedule.mode;
       delete next.schedule.revoteMinutes;
       delete next.recruitment.offerTimeoutMinutes;
-      if (next.inPerson) delete next.inPerson.secretMissionsAtNight;
     }
     const r = await g.host({ type: 'EditConfig', config: next });
     if (!r.ok) toast(r.error);
@@ -296,8 +295,12 @@ function Settings({ s, g }: { s: ViewerState; g: GameHook }) {
           })}
         </div>
         <label className="mt-2 flex items-center gap-2">
-          <input type="checkbox" checked={!!draft.inPerson?.secretMissionsAtNight} onChange={(e) => set(['inPerson', 'secretMissionsAtNight'], e.target.checked)} /> Secret mission cards
-          for everyone when night falls (best in the same room)
+          <input type="checkbox" checked={draft.advantages?.shields !== false} onChange={(e) => set(['advantages', 'shields'], e.target.checked)} /> Mission winners earn a
+          secret shield against murder
+        </label>
+        <label className="mt-2 flex items-center gap-2">
+          <input type="checkbox" checked={draft.advantages?.secretMissions !== false} onChange={(e) => set(['advantages', 'secretMissions'], e.target.checked)} /> Secret
+          missions (1–2 each) that earn clues
         </label>
         <label className="mt-2 flex items-center gap-2">
           <input type="checkbox" checked={draft.miniGames.shuffle !== false} onChange={(e) => set(['miniGames', 'shuffle'], e.target.checked)} /> Random order (drawn when the game starts)

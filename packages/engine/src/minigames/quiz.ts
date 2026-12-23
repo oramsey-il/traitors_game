@@ -1,3 +1,4 @@
+import { HISTORY } from '../content/history';
 import { QUIZ, type QuizQuestion } from '../content/quiz';
 import { shuffle } from '../rng';
 import { earliest, freshPick, graceMs, locksAt, majority, roundReady, teamOf } from './common';
@@ -31,13 +32,13 @@ export interface QuizTeam {
 }
 
 export interface QuizState {
-  variant: 'trivia' | 'atlas';
+  variant: QuizVariant;
   perCorrect: number;
   grace: number;
   teams: Record<string, QuizTeam>;
 }
 
-const BY_ID = new Map<string, QuizQuestion>(QUIZ.map((q) => [q.id, q]));
+const BY_ID = new Map<string, QuizQuestion>([...QUIZ, ...HISTORY].map((q) => [q.id, q]));
 
 function question(t: QuizTeam, i: number) {
   const q = BY_ID.get(t.questionIds[i] ?? '');
@@ -71,15 +72,20 @@ function teamEvent(teamId: string, memberIds: string[], payload: Record<string, 
   return { type: 'MINIGAME_UPDATED', audience: { kind: 'team', teamId, ids: [...memberIds] }, payload: { teamId, ...payload } };
 }
 
-function makeQuiz(variant: 'trivia' | 'atlas'): MiniGameModule<QuizState> {
-  const atlas = variant === 'atlas';
-  const bank = QUIZ.filter((q) => (atlas ? q.cat === 'geography' : q.cat !== 'geography'));
+export type QuizVariant = 'trivia' | 'atlas' | 'history';
+
+const VARIANTS: Record<QuizVariant, { id: string; name: string; topic: string; bank: QuizQuestion[] }> = {
+  trivia: { id: 'quiz_relay', name: 'Trivia Relay', topic: 'A trivia quiz', bank: QUIZ.filter((q) => q.cat !== 'geography' && q.cat !== 'history') },
+  atlas: { id: 'atlas_relay', name: 'Atlas Relay', topic: 'A geography quiz', bank: QUIZ.filter((q) => q.cat === 'geography') },
+  history: { id: 'history_relay', name: 'History Relay', topic: 'A history quiz', bank: [...HISTORY, ...QUIZ.filter((q) => q.cat === 'history')] },
+};
+
+function makeQuiz(variant: QuizVariant): MiniGameModule<QuizState> {
+  const { id, name, topic, bank } = VARIANTS[variant];
   return {
-    id: atlas ? 'atlas_relay' : 'quiz_relay',
-    name: atlas ? 'Atlas Relay' : 'Trivia Relay',
-    description: atlas
-      ? 'A geography quiz. Each of you answers privately and your team’s answer is the most popular pick. You see what teammates pick as they lock in, but a traitor can plant one fake pick to lead you astray.'
-      : 'A trivia quiz. Each of you answers privately and your team’s answer is the most popular pick. You see what teammates pick as they lock in, but a traitor can plant one fake pick to lead you astray.',
+    id,
+    name,
+    description: `${topic}. Each of you answers privately and your team’s answer is the most popular pick. You see what teammates pick as they lock in, but a traitor can plant one fake pick to lead you astray.`,
     tags: ['remote', 'in_person'],
     minPlayers: 2,
     maxPlayers: 20,
@@ -210,14 +216,11 @@ function makeQuiz(variant: 'trivia' | 'atlas'): MiniGameModule<QuizState> {
     },
 
     result(state) {
-      let potDelta = 0;
       const teams = Object.entries(state.teams).map(([teamId, t]) => {
         const correct = t.results.filter((r) => r.correct).length;
-        const score = correct * state.perCorrect;
-        potDelta += score;
-        return { teamId, success: correct * 2 >= t.questionIds.length, score };
+        return { teamId, success: correct * 2 >= t.questionIds.length, score: correct * state.perCorrect };
       });
-      return { teams, potDelta };
+      return { teams };
     },
 
     botAction(state, viewer: ViewerInfo, rng) {
@@ -261,3 +264,4 @@ function makeQuiz(variant: 'trivia' | 'atlas'): MiniGameModule<QuizState> {
 
 export const quizRelay = makeQuiz('trivia');
 export const atlasRelay = makeQuiz('atlas');
+export const historyRelay = makeQuiz('history');

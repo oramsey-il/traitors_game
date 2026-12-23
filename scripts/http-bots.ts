@@ -100,7 +100,11 @@ while (Date.now() - t0 < 10 * 60_000) {
     if (s.me!.role === 'faithful' && (s.traitors !== null || s.lair !== null)) fail('faithful sees traitor data');
     const others = s.players.filter((p) => p.id !== s.me!.id && p.revealedRole && !['banished', 'murdered'].includes(p.publicStatus));
     if (s.me!.role === 'faithful' && others.length) fail('faithful sees a living player’s role');
+    if ((s.secretMissions?.length ?? 0) > 2) fail('more than 2 secret missions');
   }
+  // Shields and secret missions are private: nobody's snapshot mentions anyone else's.
+  const shieldsSeen = states.filter(({ s }) => s.myShield).length;
+  if (shieldsSeen > 3) fail(`implausible shield count ${shieldsSeen}`);
   if (hs.host && JSON.stringify(hs.host).includes('traitor')) fail('host panel mentions traitor');
 
   for (const { c, s } of states) {
@@ -130,9 +134,8 @@ while (Date.now() - t0 < 10 * 60_000) {
       const act = (action: unknown) => c.req(`/api/games/${code}/action`, { type: 'MiniGameAction', action });
       const v = step.view as Record<string, any>;
       if (step.module === 'vault' && v.attemptsLeft && !v.solved) await act({ type: 'guess', code: String(Math.floor(Math.random() * 10000)).padStart(4, '0') });
-      if ((step.module === 'quiz_relay' || step.module === 'atlas_relay') && v.current && v.current.myAnswer === null) await act({ type: 'answer', option: Math.floor(Math.random() * 4) });
+      if ((step.module === 'quiz_relay' || step.module === 'atlas_relay' || step.module === 'history_relay') && v.current && v.current.myAnswer === null) await act({ type: 'answer', option: Math.floor(Math.random() * 4) });
       if (step.module === 'rare_finds' && v.current && !v.current.myAnswer) await act({ type: 'answer', text: pick(['France', 'Spain', 'Mars', 'Red', 'Paris']) });
-      if (step.module === 'coin_pool' && v.current && v.current.myGift === null) await act({ type: 'give', coins: v.current.myHand });
     }
     if (Math.random() < 0.1) await c.req(`/api/games/${code}/chat/public`, { body: `hello from ${me.name}` });
   }
@@ -158,6 +161,11 @@ if (st.game.status !== 'finished') fail(`not finished after ${rounds} rounds (at
 const replay = await host.req(`/api/games/${code}/replay`);
 if (replay.status !== 200) fail('replay unavailable');
 for (const bad of ['VOTE_CAST', 'MURDER_RESOLVED', 'ENDGAME_VOTE_CAST', 'RECRUIT_RESPONDED']) if (sseTypes.has(bad)) fail(`SSE delivered ${bad} to a player`);
+const missionCounts = await Promise.all(players.map(async (c) => ((await c.req(`/api/games/${code}/state`)).data as ViewerState).secretMissions?.length ?? 0));
+if (missionCounts.some((n) => n < 1 || n > 2)) fail(`secret missions per player out of range: ${missionCounts.join(',')}`);
+console.log(
+  `secret missions per player: ${missionCounts.join(',')}`,
+);
 console.log(
   `OK: ${st.outcome!.winner} win (${st.outcome!.reason}) after ${rounds} rounds; commitment verified: ${st.outcome!.commitment?.verified}; SSE events seen by one player: ${sseEvents}; replay events: ${replay.data.events.length}`,
 );

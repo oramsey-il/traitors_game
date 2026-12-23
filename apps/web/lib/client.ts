@@ -210,6 +210,9 @@ export function formatClock(iso: string | null): string {
 
 export function buzz(pattern: number | number[] = [120, 60, 120]) {
   try {
+    // Browsers refuse (and log an error) before the first tap on the page.
+    const active = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation?.hasBeenActive;
+    if (active === false) return;
     navigator.vibrate?.(pattern);
   } catch {
     // iOS has no Vibration API
