@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { getDb, gameByCode } from '@traitors/db';
 import { clockOffset, createSession, devToolsEnabled, fillBots, hostIdOf, runCommand, warpClock } from '@traitors/server';
-import { err, json, parseBody, platformKeyOk, setSessionCookie } from '@/lib/http';
+import { err, json, parseBody, platformKeyDenied, setSessionCookie } from '@/lib/http';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,7 +19,10 @@ const DevSchema = z.discriminatedUnion('op', [
  */
 export async function POST(req: Request) {
   if (!devToolsEnabled()) return err('Dev tools are switched off on this server. Set DEV_TOOLS=1 to use them.', 404);
-  if (process.env.NODE_ENV === 'production' && !platformKeyOk(req)) return err('Wrong platform key', 401);
+  if (process.env.NODE_ENV === 'production') {
+    const denied = platformKeyDenied(req);
+    if (denied) return denied;
+  }
   const body = await parseBody(req, DevSchema);
   if (!body.ok) return body.res;
   const b = body.data;

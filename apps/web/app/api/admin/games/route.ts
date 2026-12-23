@@ -1,11 +1,12 @@
 import { z } from 'zod';
 import { deleteGameByCode, getDb, listGames, purgeGames } from '@traitors/db';
-import { err, json, parseBody, platformKeyOk } from '@/lib/http';
+import { err, json, parseBody, platformKeyDenied } from '@/lib/http';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: Request) {
-  if (!platformKeyOk(req)) return err('Wrong platform key', 401);
+  const denied = platformKeyDenied(req);
+  if (denied) return denied;
   const rows = await listGames(await getDb());
   return json({ games: rows.map((g) => ({ code: g.code, name: g.name, status: g.status, createdAt: g.createdAt, updatedAt: g.updatedAt })) });
 }
@@ -17,7 +18,8 @@ const Body = z.discriminatedUnion('op', [
 
 /** Platform owner: delete one game for good, or purge old games that are not in play. */
 export async function POST(req: Request) {
-  if (!platformKeyOk(req)) return err('Wrong platform key', 401);
+  const denied = platformKeyDenied(req);
+  if (denied) return denied;
   const body = await parseBody(req, Body);
   if (!body.ok) return body.res;
   const db = await getDb();

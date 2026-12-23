@@ -30,14 +30,24 @@ export default function Admin() {
 
   // eslint-disable-next-line react-hooks/set-state-in-effect -- browser storage is only readable after hydration
   useEffect(() => setKey(localStorage.getItem('platformKey') ?? ''), []);
+  // The key the server has accepted or that was saved; only this one is ever sent for the
+  // game list, so typing in the field does not fire a wrong guess per keystroke.
+  const [checkedKey, setCheckedKey] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [note, setNote] = useState<string | null>(null);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- browser storage is only readable after hydration
+  useEffect(() => setCheckedKey(localStorage.getItem('platformKey') ?? (process.env.NODE_ENV === 'production' ? null : '')), []);
   useEffect(() => {
-    if (!key && process.env.NODE_ENV === 'production') return;
-    void fetch('/api/admin/games', { headers: { 'x-platform-key': key } })
-      .then((r) => (r.ok ? r.json() : { games: [] }))
-      .then((d: { games: GameListItem[] }) => setGames(d.games));
-  }, [key, reload]);
+    if (checkedKey === null) return;
+    void fetch('/api/admin/games', { headers: { 'x-platform-key': checkedKey } })
+      .then(async (r) => {
+        if (r.ok) return ((await r.json()) as { games: GameListItem[] }).games;
+        const e = (await r.json().catch(() => ({}))) as { error?: string };
+        if (r.status === 429) setError(e.error ?? 'Locked out for a while');
+        return [];
+      })
+      .then(setGames);
+  }, [checkedKey, reload]);
 
   async function manage(body: { op: 'delete'; code: string } | { op: 'purge'; days: number }) {
     const res = await fetch('/api/admin/games', { method: 'POST', headers: { 'content-type': 'application/json', 'x-platform-key': key }, body: JSON.stringify(body) });
@@ -74,7 +84,19 @@ export default function Admin() {
       <form onSubmit={create} className="card flex flex-col gap-3 p-4 text-sm">
         <label>
           Platform key
-          <input className="input mt-1" type="password" value={key} onChange={(e) => setKey(e.target.value)} autoComplete="current-password" />
+          <input
+            className="input mt-1"
+            type="password"
+            value={key}
+            onChange={(e) => setKey(e.target.value)}
+            onBlur={() => {
+              if (key && key !== checkedKey) {
+                localStorage.setItem('platformKey', key);
+                setCheckedKey(key);
+              }
+            }}
+            autoComplete="current-password"
+          />
         </label>
         <fieldset className="flex flex-col gap-2">
           <legend className="mb-1">Format</legend>

@@ -74,15 +74,20 @@ export async function setSessionCookie(res: NextResponse, code: string, token: s
   return res;
 }
 
-/** Platform key check, constant-time, with wrong guesses limited per address. */
-export function platformKeyOk(req: Request): boolean {
+/**
+ * Platform key check, constant-time, with wrong guesses limited per address.
+ * Returns null when the key is right, otherwise the response to send: a clear
+ * "locked out" message once the limit is hit, so a right key is never reported as wrong.
+ */
+export function platformKeyDenied(req: Request): NextResponse | null {
   const key = process.env.PLATFORM_KEY;
-  if (!key) return process.env.NODE_ENV !== 'production'; // dev convenience; production requires a key
+  if (!key) return process.env.NODE_ENV !== 'production' ? null : err('PLATFORM_KEY is not set on the server', 401);
   const ip = clientIp(req);
-  if (atLimit(`badkey:${ip}`, LIMITS.badKey.max, LIMITS.badKey.windowMs)) return false;
+  const locked = () => err('Too many wrong platform keys from this connection. Wait 10 minutes and try again.', 429);
+  if (atLimit(`badkey:${ip}`, LIMITS.badKey.max, LIMITS.badKey.windowMs)) return locked();
   const given = Buffer.from(req.headers.get('x-platform-key') ?? '');
   const want = Buffer.from(key);
-  const ok = given.length === want.length && timingSafeEqual(given, want);
-  if (!ok) overLimit(`badkey:${ip}`, LIMITS.badKey.max, LIMITS.badKey.windowMs);
-  return ok;
+  if (given.length === want.length && timingSafeEqual(given, want)) return null;
+  overLimit(`badkey:${ip}`, LIMITS.badKey.max, LIMITS.badKey.windowMs);
+  return err('Wrong platform key', 401);
 }
