@@ -74,7 +74,7 @@ One web service plus the Postgres plugin, **one replica** (the event bus and tic
 
 1. Push this repo to GitHub and create a Railway project from it. `railway.json` sets the build, start command and `/healthz` health check.
 2. Add the Postgres plugin and set `DATABASE_URL` on the web service (Railway's reference variable).
-3. Set `PLATFORM_KEY` to a long random string. Leave `DEV_TOOLS` unset on the real game.
+3. Set `PLATFORM_KEY` to a long random string. `DEV_TOOLS=1` turns on `/dev` (bots, force advance, time warp, Become), which then also asks for the platform key. Use it for testing, then **remove it before the real game**: time warp moves the clock for every game on the server, and Become shows any player's role.
 4. Optional, for notifications: run `npx web-push generate-vapid-keys` once and set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (`mailto:` you). Players turn notifications on under Rules → This phone. On iPhone they must add the game to the Home Screen first.
 5. Migrations run automatically at boot. To run them by hand: `pnpm db:migrate`.
 6. Before NYE, turn on Railway Postgres backups and take a `pg_dump` the night before.

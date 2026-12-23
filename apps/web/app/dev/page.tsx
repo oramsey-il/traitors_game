@@ -4,24 +4,42 @@ import { useEffect, useState } from 'react';
 import type { ViewerState } from '@traitors/shared';
 import { api } from '@/lib/client';
 
+/** POST to the dev API with the platform key (required on the live server). */
+async function devApi(body: object, key: string): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false; error: string }> {
+  try {
+    const res = await fetch('/api/dev', { method: 'POST', headers: { 'content-type': 'application/json', 'x-platform-key': key }, body: JSON.stringify(body), cache: 'no-store' });
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown> & { error?: string };
+    return res.ok ? { ok: true, data } : { ok: false, error: data.error ?? `Request failed (${res.status})` };
+  } catch {
+    return { ok: false, error: 'Network error' };
+  }
+}
+
 /**
  * Dev tools (section 16): bot fill, force advance, time warp, impersonation.
  * The API refuses all of these in production unless DEV_TOOLS=1.
  */
 export default function Dev() {
   const [code, setCode] = useState('');
+  const [key, setKey] = useState('');
   const [log, setLog] = useState<string[]>([]);
   const [players, setPlayers] = useState<ViewerState['players']>([]);
   const say = (m: string) => setLog((l) => [m, ...l].slice(0, 20));
 
-  // eslint-disable-next-line react-hooks/set-state-in-effect -- browser storage is only readable after hydration
-  useEffect(() => setCode(localStorage.getItem('devCode') ?? ''), []);
+  useEffect(() => {
+    // Browser storage is only readable after hydration.
+    /* eslint-disable react-hooks/set-state-in-effect */
+    setCode(localStorage.getItem('devCode') ?? '');
+    setKey(localStorage.getItem('platformKey') ?? '');
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, []);
   useEffect(() => {
     if (code) localStorage.setItem('devCode', code);
   }, [code]);
 
   async function op(body: object, label: string) {
-    const r = await api<Record<string, unknown>>('/api/dev', body);
+    if (key) localStorage.setItem('platformKey', key);
+    const r = await devApi(body, key);
     say(r.ok ? `${label}: ${JSON.stringify(r.data)}` : `${label} failed: ${r.error}`);
     return r;
   }
@@ -35,6 +53,7 @@ export default function Dev() {
   return (
     <main className="mx-auto flex max-w-md flex-col gap-3 p-5 text-sm">
       <h1 className="font-display text-3xl text-gold">Dev tools</h1>
+      <input className="input" type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="Platform key (same as /admin)" />
       <input className="input font-mono uppercase" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="Game code" />
       <div className="grid grid-cols-2 gap-2">
         <button className="btn btn-gold" onClick={() => op({ op: 'fill', code, count: 8 }, 'Bot fill ×8')}>

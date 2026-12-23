@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { getDb, gameByCode } from '@traitors/db';
 import { clockOffset, createSession, devToolsEnabled, fillBots, hostIdOf, runCommand, warpClock } from '@traitors/server';
-import { err, json, parseBody, setSessionCookie } from '@/lib/http';
+import { err, json, parseBody, platformKeyOk, setSessionCookie } from '@/lib/http';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,9 +13,13 @@ const DevSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('clock') }),
 ]);
 
-/** Dev tools (section 16). Disabled in production unless DEV_TOOLS=1. */
+/**
+ * Dev tools (section 16). Disabled in production unless DEV_TOOLS=1, and there they also need the
+ * platform key: impersonation reveals roles, so the flag alone must never open them to anyone.
+ */
 export async function POST(req: Request) {
-  if (!devToolsEnabled()) return err('Not found', 404);
+  if (!devToolsEnabled()) return err('Dev tools are switched off on this server. Set DEV_TOOLS=1 to use them.', 404);
+  if (process.env.NODE_ENV === 'production' && !platformKeyOk(req)) return err('Wrong platform key', 401);
   const body = await parseBody(req, DevSchema);
   if (!body.ok) return body.res;
   const b = body.data;

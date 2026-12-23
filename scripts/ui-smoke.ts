@@ -29,7 +29,7 @@ await page.getByRole('button', { name: 'Create game' }).click();
 await page.waitForURL(/\/g\/[A-Z0-9]+$/);
 const code = page.url().split('/').pop()!;
 await page.waitForSelector('text=Game code');
-await page.request.post(`${base}/api/dev`, { data: { op: 'fill', code, count: 8 } });
+await page.request.post(`${base}/api/dev`, { headers: { 'x-platform-key': key }, data: { op: 'fill', code, count: 8 } });
 await page.waitForTimeout(1500);
 await shot('lobby');
 await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
@@ -58,6 +58,8 @@ await page.waitForTimeout(400);
 await shot('role-held');
 await page.mouse.up();
 await advance();
+// The first mission deals secret missions with a full-screen buzz card.
+await page.getByRole('button', { name: 'Dismiss' }).click({ timeout: 10_000 }).catch(() => {});
 await shot('mission');
 await page.getByRole('button', { name: 'Host controls' }).click();
 await shot('host-panel');
