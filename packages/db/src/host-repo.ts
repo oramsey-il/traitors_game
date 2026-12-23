@@ -1,0 +1,18 @@
+/**
+ * Host-facing data access (section 8.3). Only public columns and auth rows:
+ * no game_state, no votes, no picks, no private messages. Host routes may
+ * import this module and the command service, never secrets.ts.
+ */
+import { and, eq } from 'drizzle-orm';
+import type { DbOrTx } from './client';
+import { players } from './schema';
+
+export { gameByCode } from './repos';
+
+export async function playerExists(db: DbOrTx, gameId: string, playerId: string): Promise<boolean> {
+  const rows = await db
+    .select({ id: players.id })
+    .from(players)
+    .where(and(eq(players.gameId, gameId), eq(players.id, playerId)));
+  return rows.length > 0;
+}

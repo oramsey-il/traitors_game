@@ -16,8 +16,12 @@
   "dependencies": {
     "@electric-sql/pglite": "^0.6",
     "@traitors/engine": "workspace:*",
+    "@traitors/shared": "workspace:*",
     "drizzle-orm": "^0.45",
     "pg": "^8"
   },
-  "devDependencies": { "@types/pg": "^8", "drizzle-kit": "^0.31" }
+  "devDependencies": {
+    "@types/pg": "^8",
+    "drizzle-kit": "^0.31"
+  }
 }
