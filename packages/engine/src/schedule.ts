@@ -1,0 +1,113 @@
+import type { StepKind } from '@traitors/shared';
+import type { GameConfigT } from './config';
+import type { PlanStep } from './plan';
+
+const MIN = 60_000;
+
+/** Offset (local minus UTC, in ms) of a time zone at a UTC instant. */
+function tzOffsetMs(tz: string, utcMs: number): number {
+  const dtf = new Intl.DateTimeFormat('en-GB', {
+    timeZone: tz,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+  const parts = Object.fromEntries(dtf.formatToParts(new Date(utcMs)).map((p) => [p.type, p.value]));
+  const asUtc = Date.UTC(+parts.year!, +parts.month! - 1, +parts.day!, +parts.hour!, +parts.minute!, +parts.second!);
+  return asUtc - Math.floor(utcMs / 1000) * 1000;
+}
+
+/** Wall-clock date + time in a zone → UTC instant (DST-safe for non-ambiguous times). */
+export function zonedTimeToUtc(date: string, time: string, tz: string): Date {
+  const [y, m, d] = date.split('-').map(Number) as [number, number, number];
+  const [hh, mm] = time.split(':').map(Number) as [number, number];
+  const guess = Date.UTC(y, m - 1, d, hh, mm);
+  const off1 = tzOffsetMs(tz, guess);
+  let t = guess - off1;
+  const off2 = tzOffsetMs(tz, t);
+  if (off2 !== off1) t = guess - off2;
+  return new Date(t);
+}
+
+export function localDate(now: Date, tz: string): string {
+  const dtf = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' });
+  return dtf.format(now);
+}
+
+export function addDays(date: string, n: number): string {
+  const [y, m, d] = date.split('-').map(Number) as [number, number, number];
+  const t = new Date(Date.UTC(y, m - 1, d + n));
+  return t.toISOString().slice(0, 10);
+}
+
+type Durational = Exclude<StepKind, 'FINALE'>;
+
+export function relativeMinutes(config: GameConfigT, kind: StepKind): number {
+  if (kind === 'FINALE') return 24 * 60;
+  const base = config.schedule.relative.durations[kind as Durational];
+  return config.rehearsal.enabled ? base / config.rehearsal.speed : base;
+}
+
+export function revoteMs(config: GameConfigT): number {
+  const m = config.schedule.revoteMinutes;
+  return (config.rehearsal.enabled ? m / config.rehearsal.speed : m) * MIN;
+}
+
+export function effectiveMode(config: GameConfigT): GameConfigT['schedule']['mode'] {
+  return config.rehearsal.enabled ? 'relative' : config.schedule.mode;
+}
+
+export interface StepWindow {
+  closesAt: Date | null;
+  votingOpensAt: Date | null;
+}
+
+/**
+ * Deadline for a step that opens at `now` (section 4.5). Template times are
+ * used when they leave a sensible window; otherwise the relative duration
+ * applies so a late table never gets a step that closes instantly.
+ */
+export function computeWindow(config: GameConfigT, s: PlanStep, now: Date, gameStartDate: string): StepWindow {
+  if (s.kind === 'FINALE') return { closesAt: null, votingOpensAt: null };
+  const relative = new Date(now.getTime() + relativeMinutes(config, s.kind) * MIN);
+  if (effectiveMode(config) === 'relative') return { closesAt: relative, votingOpensAt: null };
+
+  const tz = config.schedule.timezone;
+  const day1 = config.schedule.startDate ?? gameStartDate;
+  const date = addDays(day1, s.day - 1);
+  const tpl = { ...config.schedule.template, ...(config.schedule.perDay[String(s.day)] ?? {}) };
+  let target: Date;
+  switch (s.kind) {
+    case 'INTRO':
+    case 'RULES':
+    case 'ROLE_REVEAL':
+    case 'MORNING':
+      target = zonedTimeToUtc(date, tpl.gameOpens, tz);
+      break;
+    case 'MINIGAME':
+      target = zonedTimeToUtc(date, tpl.gameCloses, tz);
+      break;
+    case 'ROUNDTABLE':
+      target = zonedTimeToUtc(date, tpl.roundtableCloses, tz);
+      break;
+    case 'NIGHT': {
+      const nextTpl = { ...config.schedule.template, ...(config.schedule.perDay[String(s.day + 1)] ?? {}) };
+      target = zonedTimeToUtc(addDays(date, 1), nextTpl.nightCloses, tz);
+      break;
+    }
+    case 'ENDGAME_DECISION':
+      target = zonedTimeToUtc(date, tpl.endgameCloses, tz);
+      break;
+  }
+  const closesAt = target.getTime() > now.getTime() + 2 * MIN ? target : relative;
+  let votingOpensAt: Date | null = null;
+  if (s.kind === 'ROUNDTABLE') {
+    const vo = zonedTimeToUtc(date, tpl.roundtableOpens, tz);
+    if (vo.getTime() > now.getTime() && vo.getTime() < closesAt.getTime() - 5 * MIN) votingOpensAt = vo;
+  }
+  return { closesAt, votingOpensAt };
+}

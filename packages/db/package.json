@@ -1,0 +1,23 @@
+{
+  "name": "@traitors/db",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./secrets": "./src/secrets.ts",
+    "./host-repo": "./src/host-repo.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "generate": "drizzle-kit generate",
+    "migrate": "tsx src/migrate-cli.ts"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6",
+    "@traitors/engine": "workspace:*",
+    "drizzle-orm": "^0.45",
+    "pg": "^8"
+  },
+  "devDependencies": { "@types/pg": "^8", "drizzle-kit": "^0.31" }
+}

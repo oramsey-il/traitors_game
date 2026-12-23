@@ -1,0 +1,75 @@
+import type { Command } from './engine';
+import { miniGameViewerInfo } from './engine';
+import { getModule } from './minigames/registry';
+import { type Rng, pick } from './rng';
+import { type GameState, aliveFaithfulIds, aliveTraitorIds, alivePlayers, currentStep, inGame, isAlive, player, roleOf } from './state';
+
+/**
+ * A random but plausible action for a bot player, or null to wait.
+ * Used by simulation tests and by the dev "bot fill" so one human can rehearse.
+ */
+export function botCommand(s: GameState, botId: string, rng: Rng): Command | null {
+  if (s.status !== 'running') return null;
+  const me = player(s, botId);
+  if (!me || !inGame(me)) return null;
+  const st = currentStep(s);
+  if (!st) return null;
+  const traitor = roleOf(s, botId) === 'traitor';
+
+  const offer = s.offers.find((o) => o.targetId === botId && o.status === 'pending' && o.expiresAt);
+  if (offer && isAlive(me)) return { type: 'RespondRecruitOffer', actorId: botId, offerId: offer.id, accept: rng.int(2) === 0 };
+
+  switch (st.kind) {
+    case 'INTRO':
+    case 'RULES':
+    case 'ROLE_REVEAL': {
+      const acks = s.acks[String(st.idx)] ?? [];
+      return acks.includes(botId) ? null : { type: 'Ack', actorId: botId, stepIndex: st.idx };
+    }
+    case 'ROUNDTABLE': {
+      const rt = s.roundtable;
+      if (!rt || rt.phase !== 'voting' || !isAlive(me)) return null;
+      const r = rt.rounds[rt.rounds.length - 1]!;
+      if (botId in r.votes && rng.int(10) !== 0) return null;
+      let targets = (r.allowedTargets ?? alivePlayers(s).map((p) => p.id)).filter((id) => id !== botId && isAlive(player(s, id)!));
+      if (traitor) {
+        const faithful = targets.filter((id) => roleOf(s, id) !== 'traitor');
+        if (faithful.length) targets = faithful;
+      }
+      if (targets.length === 0) return null;
+      return { type: 'CastVote', actorId: botId, round: r.round, targetId: pick(targets, rng) };
+    }
+    case 'NIGHT': {
+      if (!traitor || !isAlive(me) || !s.night) return null;
+      const faithful = aliveFaithfulIds(s);
+      if (faithful.length === 0) return null;
+      const partners = aliveTraitorIds(s).filter((id) => id !== botId);
+      for (const kind of ['murder', 'recruit'] as const) {
+        if (kind === 'recruit' && !s.night.recruitEnabled) continue;
+        const mine = s.night.picks[kind][botId];
+        const partnerPick = partners.map((id) => s.night!.picks[kind][id]).find((x) => x);
+        if (mine && (!partnerPick || partnerPick === mine)) continue;
+        const target = partnerPick && rng.int(5) !== 0 ? partnerPick : pick(faithful, rng);
+        if (target === mine) continue;
+        return { type: 'SubmitNightPick', actorId: botId, kind, targetId: target };
+      }
+      return null;
+    }
+    case 'ENDGAME_DECISION': {
+      const eg = s.endgame;
+      if (!eg || eg.result || !isAlive(me) || botId in eg.votes) return null;
+      return { type: 'CastEndgameVote', actorId: botId, choice: rng.int(10) < 7 ? 'END' : 'CONTINUE' };
+    }
+    case 'MINIGAME': {
+      const mg = s.minigame;
+      if (!mg || mg.status !== 'active') return null;
+      const mod = getModule(mg.module);
+      const vi = miniGameViewerInfo(s, botId);
+      if (!vi || !mod.botAction) return null;
+      const action = mod.botAction(mg.state, vi, rng);
+      return action ? { type: 'MiniGameAction', actorId: botId, action } : null;
+    }
+    default:
+      return null;
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "@traitors/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "typecheck": "tsc -p tsconfig.json" },
+  "dependencies": {
+    "@traitors/db": "workspace:*",
+    "@traitors/engine": "workspace:*",
+    "@traitors/shared": "workspace:*",
+    "drizzle-orm": "^0.45",
+    "zod": "^4"
+  }
+}

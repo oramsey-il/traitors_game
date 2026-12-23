@@ -1,0 +1,284 @@
+import type {
+  LairView,
+  OutcomeView,
+  PublicPlayer,
+  PublicStepSummary,
+  Role,
+  StepView,
+  Viewer,
+  ViewerState,
+  VoteRoundView,
+} from '@traitors/shared';
+import { channelsFor } from './chat';
+import { advanceLabel, miniGameViewerInfo, previewPlan, unanimousPick } from './engine';
+import { getModule } from './minigames/registry';
+import {
+  type GameState,
+  type PlayerState,
+  aliveFaithfulIds,
+  aliveTraitorIds,
+  currentStep,
+  eligibleVoterIds,
+  inGame,
+  isAlive,
+  isGhost,
+  player,
+  roleOf,
+} from './state';
+
+/**
+ * projection(state, viewer) is the ONLY code path that turns game state into
+ * data for a client (section 8.2). It builds every DTO from an allowlist and
+ * never spreads internal objects. Every key is always present; values a viewer
+ * may not see are null, so traitor and faithful payloads have the same shape.
+ */
+export function project(
+  s: GameState,
+  viewer: Viewer,
+  opts: { serverNow: Date; lastSeq: number; verifyCommitment?: (canonical: string, salt: string) => string },
+): ViewerState {
+  const viewerId = viewer.kind === 'player' ? viewer.playerId : null;
+  const me = viewerId ? player(s, viewerId) : undefined;
+  const meVisible = me && me.status !== 'removed' ? me : undefined;
+  const myRole: Role | null = meVisible && s.status !== 'lobby' ? roleOf(s, meVisible.id) : null;
+  const iAmTraitor = myRole === 'traitor' && !!meVisible && inGame(meVisible);
+  const finished = s.status === 'finished';
+  const st = currentStep(s);
+
+  const traitorIds = iAmTraitor ? s.players.filter((p) => inGame(p) && roleOf(s, p.id) === 'traitor').map((p) => p.id) : null;
+
+  const revealedRole = (p: PlayerState): Role | null => {
+    if (finished) return roleOf(s, p.id);
+    if (p.status === 'banished' && s.config.voting.revealRoleOnBanish) return p.eliminatedRole;
+    if (p.status === 'murdered' && s.config.voting.revealRoleOnMurder) return p.eliminatedRole;
+    if (meVisible && p.id === meVisible.id) return myRole;
+    if (traitorIds && traitorIds.includes(p.id)) return 'traitor';
+    return null;
+  };
+
+  const players: PublicPlayer[] = s.players
+    .filter((p) => !(p.status === 'removed' && p.eliminatedBy === null))
+    .map((p) => ({
+      id: p.id,
+      name: p.name,
+      avatar: { emoji: p.avatar.emoji, color: p.avatar.color },
+      isHost: p.isHost,
+      isBot: p.isBot,
+      publicStatus: p.status,
+      inactive: p.inactive,
+      revealedRole: revealedRole(p),
+      eliminatedAtStep: p.eliminatedAtStep,
+    }));
+
+  const steps: PublicStepSummary[] = s.steps.map((x) => ({
+    idx: x.idx,
+    kind: x.kind,
+    day: x.day,
+    round: x.round,
+    status: x.status,
+    module: x.module,
+    variant: x.variant,
+  }));
+
+  const pendingOffer =
+    meVisible && isAlive(meVisible)
+      ? s.offers.find((o) => o.targetId === meVisible.id && o.status === 'pending' && o.expiresAt !== null) ?? null
+      : null;
+
+  const votingOpen =
+    (st?.kind === 'ROUNDTABLE' && s.roundtable?.phase === 'voting') || (st?.kind === 'ENDGAME_DECISION' && !!s.endgame && !s.endgame.result);
+
+  return {
+    serverNow: opts.serverNow.toISOString(),
+    lastSeq: opts.lastSeq,
+    game: {
+      id: s.id,
+      code: s.code,
+      name: s.name,
+      status: s.status,
+      theme: s.config.theme,
+      day: st?.day ?? 1,
+      round: st?.round ?? null,
+      stepIndex: s.stepIndex,
+      steps,
+      pot: s.pot,
+      potLabel: s.config.pot.unitLabel,
+      paused: s.status === 'paused',
+      openedAt: s.stepOpenedAt,
+      closesAt: s.stepClosesAt,
+      rehearsal: s.config.rehearsal.enabled,
+      traitorCount: s.traitorCount,
+      aliveCount: s.players.filter(isAlive).length,
+      commitmentHash: s.commitment?.hash ?? null,
+      oneDay: s.config.days === 1,
+    },
+    me: meVisible
+      ? {
+          id: meVisible.id,
+          name: meVisible.name,
+          avatar: { emoji: meVisible.avatar.emoji, color: meVisible.avatar.color },
+          isHost: meVisible.isHost,
+          publicStatus: meVisible.status,
+          role: myRole,
+          isGhost: isGhost(meVisible),
+          canVote: isAlive(meVisible) && votingOpen && s.status === 'running',
+          pendingOffer: pendingOffer ? { id: pendingOffer.id, expiresAt: pendingOffer.expiresAt! } : null,
+        }
+      : null,
+    players,
+    step: stepView(s, meVisible ?? null),
+    lair: iAmTraitor ? lairView(s, meVisible!, traitorIds!) : null,
+    traitors: traitorIds,
+    channels: meVisible ? channelsFor(s, meVisible.id) : [],
+    outcome: finished ? outcomeView(s, opts.verifyCommitment) : null,
+    lobby: s.status === 'lobby' ? lobbyView(s) : null,
+    host: meVisible?.isHost ? hostView(s) : null,
+  };
+}
+
+function stepView(s: GameState, me: PlayerState | null): StepView | null {
+  const st = currentStep(s);
+  if (!st || s.status === 'lobby') return null;
+  switch (st.kind) {
+    case 'INTRO':
+    case 'RULES':
+    case 'ROLE_REVEAL': {
+      const acks = s.acks[String(st.idx)] ?? [];
+      return { kind: st.kind, acked: !!me && acks.includes(me.id), ackCount: acks.length, total: s.players.filter(inGame).length };
+    }
+    case 'ROUNDTABLE': {
+      const rt = s.roundtable;
+      if (!rt || rt.stepIdx !== st.idx) return null;
+      const last = rt.rounds[rt.rounds.length - 1]!;
+      const rounds: VoteRoundView[] = rt.rounds.map((r) => {
+        const total = r.revealOrder?.length ?? null;
+        // The tie (or winner) of a round is public only once its reveal is complete and resolved.
+        const resolved = r.revealOrder !== null && r.revealShown >= r.revealOrder.length && (r !== last || rt.phase === 'done');
+        return {
+          round: r.round,
+          allowedTargets: r.allowedTargets ? [...r.allowedTargets] : null,
+          status: r.status,
+          votedIds: Object.keys(r.votes),
+          revealed: (r.revealOrder ?? []).slice(0, r.revealShown).map((v) => ({ voterId: v.voterId, targetId: v.targetId })),
+          revealTotal: total,
+          tiedIds: resolved && r.tied ? [...r.tied] : null,
+        };
+      });
+      return {
+        kind: 'ROUNDTABLE',
+        phase: rt.phase,
+        votingOpensAt: rt.votingOpensAt,
+        eligibleVoterIds: eligibleVoterIds(s),
+        currentRound: last.round,
+        rounds,
+        myVote: me ? (last.votes[me.id] ?? null) : null,
+        outcome: rt.outcome ? { banishedId: rt.outcome.banishedId, method: rt.outcome.method, role: rt.outcome.role } : null,
+      };
+    }
+    case 'NIGHT': {
+      const traitor = !!me && isAlive(me) && roleOf(s, me.id) === 'traitor';
+      return { kind: 'NIGHT', recruitNight: traitor ? (s.night?.recruitEnabled ?? false) : null };
+    }
+    case 'MORNING': {
+      const m = s.morning && s.morning.stepIdx === st.idx ? s.morning : null;
+      return { kind: 'MORNING', variant: st.variant === 'dawn' ? 'dawn' : 'morning', victimId: m?.victimId ?? null, announced: true };
+    }
+    case 'MINIGAME': {
+      const mg = s.minigame;
+      if (!mg || mg.stepIdx !== st.idx) return null;
+      const mod = getModule(mg.module);
+      const vi = me ? miniGameViewerInfo(s, me.id) : null;
+      const myTeam = me ? mg.teams.find((t) => t.memberIds.includes(me.id)) : undefined;
+      return {
+        kind: 'MINIGAME',
+        module: mod.id,
+        name: mod.name,
+        description: mod.description,
+        teams: mg.teams.map((t) => ({ id: t.id, name: t.name, memberIds: [...t.memberIds] })),
+        myTeamId: myTeam?.id ?? null,
+        status: mg.status,
+        view: mod.playerView(mg.state, vi, mg.teams),
+        result: mg.result ? { teams: mg.result.teams.map((t) => ({ ...t })), potDelta: mg.result.potDelta } : null,
+      };
+    }
+    case 'ENDGAME_DECISION': {
+      const eg = s.endgame;
+      if (!eg || eg.stepIdx !== st.idx) return null;
+      return {
+        kind: 'ENDGAME_DECISION',
+        phase: eg.result ? 'done' : 'voting',
+        eligibleVoterIds: eligibleVoterIds(s),
+        votedIds: Object.keys(eg.votes),
+        myChoice: me ? (eg.votes[me.id] ?? null) : null,
+        result: eg.result ? { ...eg.result } : null,
+      };
+    }
+    case 'FINALE':
+      return { kind: 'FINALE' };
+  }
+}
+
+function lairView(s: GameState, me: PlayerState, traitorIds: string[]): LairView {
+  const st = currentStep(s);
+  const night = st?.kind === 'NIGHT' && s.night && s.night.stepIdx === st.idx ? s.night : null;
+  const alive = aliveTraitorIds(s);
+  const only = (picks: Record<string, string | null>) => Object.fromEntries(alive.map((id) => [id, picks[id] ?? null]));
+  return {
+    traitorIds: [...traitorIds],
+    canAct: isAlive(me),
+    night: night
+      ? {
+          stepIndex: night.stepIdx,
+          recruitEnabled: night.recruitEnabled,
+          murderTargets: aliveFaithfulIds(s),
+          picks: { murder: only(night.picks.murder), recruit: only(night.picks.recruit) },
+          consensus: {
+            murder: unanimousPick(alive, night.picks.murder),
+            recruit: night.recruitEnabled ? unanimousPick(alive, night.picks.recruit) : null,
+          },
+        }
+      : null,
+  };
+}
+
+function outcomeView(s: GameState, verify?: (canonical: string, salt: string) => string): OutcomeView | null {
+  if (!s.outcome) return null;
+  const c = s.commitment;
+  return {
+    winner: s.outcome.winner,
+    reason: s.outcome.reason,
+    roles: Object.fromEntries(Object.entries(s.roles).map(([id, r]) => [id, { role: r.role, originalRole: r.originalRole, recruitedAtStep: r.recruitedAtStep }])),
+    payouts: { ...s.outcome.payouts },
+    commitment: c ? { hash: c.hash, salt: c.salt, verified: verify ? verify(c.canonical, c.salt) === c.hash : false } : null,
+  };
+}
+
+function lobbyView(s: GameState) {
+  const approved = s.players.filter((p) => p.status === 'approved').length;
+  const n = approved >= 5 ? approved : s.config.players.target;
+  const { plan, viability } = previewPlan(s.config, n);
+  return {
+    config: s.config,
+    plan: plan.map((p, idx) => ({ idx, kind: p.kind, day: p.day, round: p.round, status: 'pending' as const, module: p.module, variant: p.variant })),
+    viability: {
+      traitors: viability.traitors,
+      aliveAtFinalRoundStart: viability.aliveAtFinalRoundStart,
+      aliveAtEndgame: viability.aliveAtEndgame,
+      warnings: viability.warnings,
+      table: viability.table,
+    },
+    playerCount: n,
+  };
+}
+
+function hostView(s: GameState) {
+  const st = currentStep(s);
+  const ackSteps = ['INTRO', 'RULES', 'ROLE_REVEAL'];
+  return {
+    pending: s.status === 'lobby' ? s.players.filter((p) => p.status === 'pending').map((p) => ({ id: p.id, name: p.name })) : [],
+    advanceLabel: advanceLabel(s),
+    canStartReveal: st?.kind === 'ROUNDTABLE' && s.roundtable?.phase === 'awaiting_reveal' && s.status === 'running',
+    ackCount: st && ackSteps.includes(st.kind) ? (s.acks[String(st.idx)] ?? []).length : null,
+    scheduleMode: s.config.rehearsal.enabled ? ('relative' as const) : s.config.schedule.mode,
+  };
+}

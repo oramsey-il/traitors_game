@@ -1,0 +1,194 @@
+import type { Avatar, GameStatus, PlayerStatus, Role } from '@traitors/shared';
+import type { GameConfigT } from './config';
+import type { PlanStep } from './plan';
+
+export interface PlayerState {
+  id: string;
+  name: string;
+  avatar: Avatar;
+  isHost: boolean;
+  isBot: boolean;
+  status: PlayerStatus;
+  inactive: boolean;
+  eliminatedAtStep: number | null;
+  eliminatedBy: 'vote' | 'murder' | 'removed' | null;
+  /** Role at the moment of elimination (secret unless the config reveals it). */
+  eliminatedRole: Role | null;
+  joinedAt: string;
+}
+
+export interface RoleSecret {
+  role: Role;
+  originalRole: Role;
+  recruitedAtStep: number | null;
+}
+
+export interface StepState extends PlanStep {
+  idx: number;
+  status: 'pending' | 'active' | 'done' | 'skipped';
+  startedAt: string | null;
+  endedAt: string | null;
+}
+
+export interface VoteRound {
+  round: number;
+  allowedTargets: string[] | null;
+  votes: Record<string, string | null>;
+  status: 'open' | 'closed';
+  /** Shuffled reveal order (secret until shown). */
+  revealOrder: Array<{ voterId: string; targetId: string | null }> | null;
+  revealShown: number;
+  tally: Record<string, number> | null;
+  tied: string[] | null;
+}
+
+export interface RoundtableState {
+  stepIdx: number;
+  phase: 'debate' | 'voting' | 'awaiting_reveal' | 'revealing' | 'done';
+  votingOpensAt: string | null;
+  rounds: VoteRound[];
+  revealNextAt: string | null;
+  outcome: { banishedId: string | null; method: 'plurality' | 'random' | 'none'; role: Role | null } | null;
+}
+
+export interface NightState {
+  stepIdx: number;
+  recruitEnabled: boolean;
+  picks: { murder: Record<string, string | null>; recruit: Record<string, string | null> };
+}
+
+export interface RecruitOffer {
+  id: string;
+  targetId: string;
+  nightStepIdx: number;
+  status: 'pending' | 'accepted' | 'declined' | 'expired' | 'void';
+  createdAt: string;
+  expiresAt: string | null; // set when the morning opens
+  respondedAt: string | null;
+}
+
+export interface MorningState {
+  stepIdx: number | null;
+  nightStepIdx: number;
+  victimId: string | null;
+  recruitTargetId: string | null;
+}
+
+export interface EndgameState {
+  stepIdx: number;
+  votes: Record<string, 'END' | 'CONTINUE'>;
+  result: { end: number; cont: number; decision: 'end' | 'continue' } | null;
+}
+
+export interface Team {
+  id: string;
+  name: string;
+  memberIds: string[];
+}
+
+export interface MiniGameRun {
+  stepIdx: number;
+  module: string;
+  state: unknown;
+  teams: Team[];
+  status: 'active' | 'done';
+  result: { teams: Array<{ teamId: string; success: boolean; score: number }>; potDelta: number } | null;
+}
+
+export interface Outcome {
+  winner: 'faithful' | 'traitors';
+  reason: string;
+  payouts: Record<string, number>;
+}
+
+export interface GameState {
+  version: 1;
+  id: string;
+  code: string;
+  name: string;
+  status: GameStatus;
+  config: GameConfigT;
+  createdAt: string;
+  startedAt: string | null;
+  startDate: string | null;
+  finishedAt: string | null;
+  players: PlayerState[];
+  roles: Record<string, RoleSecret>;
+  traitorCount: number | null;
+  commitment: { hash: string; salt: string; canonical: string } | null;
+  steps: StepState[];
+  stepIndex: number;
+  stepOpenedAt: string | null;
+  stepClosesAt: string | null;
+  pausedAt: string | null;
+  acks: Record<string, string[]>;
+  roundtable: RoundtableState | null;
+  night: NightState | null;
+  morning: MorningState | null;
+  endgame: EndgameState | null;
+  minigame: MiniGameRun | null;
+  offers: RecruitOffer[];
+  pot: number;
+  potLedger: Array<{ delta: number; reason: string; stepIdx: number; at: string }>;
+  extraLoops: number;
+  gamesOnly: boolean;
+  idCounter: number;
+  outcome: Outcome | null;
+}
+
+// --------------------------------------------------------------------------
+// Read helpers (pure)
+// --------------------------------------------------------------------------
+
+export const isAlive = (p: PlayerState) => p.status === 'alive';
+export const isGhost = (p: PlayerState) => p.status === 'banished' || p.status === 'murdered';
+export const inGame = (p: PlayerState) => isAlive(p) || isGhost(p);
+
+export function player(state: GameState, id: string): PlayerState | undefined {
+  return state.players.find((p) => p.id === id);
+}
+
+export function roleOf(state: GameState, id: string): RoleSecret['role'] | null {
+  return state.roles[id]?.role ?? null;
+}
+
+export function alivePlayers(state: GameState): PlayerState[] {
+  return state.players.filter(isAlive);
+}
+
+export function aliveTraitorIds(state: GameState): string[] {
+  return alivePlayers(state)
+    .filter((p) => roleOf(state, p.id) === 'traitor')
+    .map((p) => p.id);
+}
+
+export function aliveFaithfulIds(state: GameState): string[] {
+  return alivePlayers(state)
+    .filter((p) => roleOf(state, p.id) === 'faithful')
+    .map((p) => p.id);
+}
+
+/** Traitors who may read the lair: alive traitors and banished traitors. */
+export function lairReaderIds(state: GameState): string[] {
+  return state.players.filter((p) => inGame(p) && roleOf(state, p.id) === 'traitor').map((p) => p.id);
+}
+
+export function ghostIds(state: GameState): string[] {
+  return state.players.filter(isGhost).map((p) => p.id);
+}
+
+/** Alive, active players: eligible voters (inactive players are treated as abstaining). */
+export function eligibleVoterIds(state: GameState): string[] {
+  return alivePlayers(state)
+    .filter((p) => !p.inactive)
+    .map((p) => p.id);
+}
+
+export function currentStep(state: GameState): StepState | null {
+  return state.steps[state.stepIndex] ?? null;
+}
+
+export function nextId(state: GameState, prefix: string): string {
+  state.idCounter += 1;
+  return `${prefix}${state.idCounter.toString(36)}`;
+}

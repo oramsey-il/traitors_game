@@ -1,0 +1,368 @@
+import { z } from 'zod';
+
+// ---------------------------------------------------------------------------
+// Basic domain vocabulary shared by engine, server and UI.
+// ---------------------------------------------------------------------------
+
+export type Role = 'faithful' | 'traitor';
+export type PlayerStatus = 'pending' | 'approved' | 'alive' | 'banished' | 'murdered' | 'removed';
+export type GameStatus = 'lobby' | 'running' | 'paused' | 'finished';
+export type StepKind =
+  | 'INTRO'
+  | 'RULES'
+  | 'ROLE_REVEAL'
+  | 'MORNING'
+  | 'MINIGAME'
+  | 'ROUNDTABLE'
+  | 'NIGHT'
+  | 'ENDGAME_DECISION'
+  | 'FINALE';
+
+export const AVATAR_EMOJIS = ['🦊', '🦉', '🐺', '🦌', '🐗', '🦅', '🐍', '🦇', '🐈‍⬛', '🐻', '🦁', '🐸', '🐙', '🦄', '🐝', '🦢'] as const;
+export const AVATAR_COLOURS = ['#b91c1c', '#c2410c', '#a16207', '#4d7c0f', '#047857', '#0e7490', '#1d4ed8', '#6d28d9', '#a21caf', '#be185d', '#57534e', '#334155'] as const;
+
+export const AvatarSchema = z.object({
+  emoji: z.string().min(1).max(16),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+});
+export type Avatar = z.infer<typeof AvatarSchema>;
+
+// ---------------------------------------------------------------------------
+// Events and audiences (section 7.3). Audiences are resolved to concrete
+// player ids at emit time so that later role changes (recruitment) never
+// widen who can read an old event.
+// ---------------------------------------------------------------------------
+
+export type Audience =
+  | { kind: 'public' }
+  | { kind: 'players'; ids: string[] }
+  | { kind: 'role'; role: 'traitor'; ids: string[] }
+  | { kind: 'ghosts'; ids: string[] }
+  | { kind: 'team'; teamId: string; ids: string[] }
+  | { kind: 'system' };
+
+export const EVENT_TYPES = {
+  GAME_CREATED: 'public',
+  PLAYER_JOINED: 'public',
+  PLAYER_APPROVED: 'public',
+  PLAYER_REJECTED: 'public',
+  PLAYER_REMOVED: 'public',
+  PLAYER_INACTIVE: 'public',
+  CONFIG_CHANGED: 'public',
+  GAME_STARTED: 'public',
+  ROLE_ASSIGNED: 'players',
+  TRAITORS_REVEALED_TO_TRAITORS: 'role',
+  STEP_OPENED: 'public',
+  STEP_CLOSED: 'public',
+  STEP_EXTENDED: 'public',
+  ACK_PROGRESS: 'public',
+  CHAT_MESSAGE: 'any',
+  VOTING_OPENED: 'public',
+  VOTE_CAST: 'system',
+  VOTE_PROGRESS: 'public',
+  VOTING_CLOSED: 'public',
+  REVEAL_STARTED: 'public',
+  VOTE_REVEALED: 'public',
+  TIE_REVOTE_STARTED: 'public',
+  RANDOM_TIEBREAK: 'public',
+  PLAYER_BANISHED: 'public',
+  NO_BANISHMENT: 'public',
+  NIGHT_PICK: 'role',
+  MURDER_RESOLVED: 'system',
+  MORNING_ANNOUNCEMENT: 'public',
+  PLAYER_MURDERED: 'public',
+  RECRUIT_OFFERED: 'players',
+  RECRUIT_RESPONDED: 'system',
+  ENDGAME_VOTE_CAST: 'system',
+  ENDGAME_PROGRESS: 'public',
+  ENDGAME_RESULT: 'public',
+  LOOP_APPENDED: 'public',
+  MINIGAME_STARTED: 'public',
+  MINIGAME_UPDATED: 'team',
+  MINIGAME_PRIVATE: 'players',
+  MINIGAME_RESULT: 'public',
+  POT_CHANGED: 'public',
+  SYNC_BUZZ: 'public',
+  GAME_PAUSED: 'public',
+  GAME_RESUMED: 'public',
+  GAME_FINISHED: 'public',
+} as const satisfies Record<string, Audience['kind'] | 'any'>;
+
+export type EventType = keyof typeof EVENT_TYPES;
+
+export interface EngineEvent {
+  type: EventType;
+  audience: Audience;
+  payload: Record<string, unknown>;
+}
+
+export interface StoredEvent extends EngineEvent {
+  seq: number;
+  createdAt: string;
+}
+
+/** Who is looking: a player id, the public table screen, or the server (replay). */
+export type Viewer = { kind: 'player'; playerId: string } | { kind: 'table' } | { kind: 'system' };
+
+export function canSee(audience: Audience, viewer: Viewer): boolean {
+  if (viewer.kind === 'system') return true;
+  if (audience.kind === 'public') return true;
+  if (audience.kind === 'system') return false;
+  if (viewer.kind === 'table') return false;
+  return audience.ids.includes(viewer.playerId);
+}
+
+// ---------------------------------------------------------------------------
+// Viewer-scoped state (section 9.3). Produced ONLY by engine/projection.ts.
+// Keys are always present; secrets are null for viewers who may not see them.
+// ---------------------------------------------------------------------------
+
+export type PublicStatus = PlayerStatus;
+
+export interface PublicPlayer {
+  id: string;
+  name: string;
+  avatar: Avatar;
+  isHost: boolean;
+  isBot: boolean;
+  publicStatus: PublicStatus;
+  inactive: boolean;
+  revealedRole: Role | null;
+  eliminatedAtStep: number | null;
+}
+
+export interface PublicStepSummary {
+  idx: number;
+  kind: StepKind;
+  day: number;
+  round: number | null;
+  status: 'pending' | 'active' | 'done' | 'skipped';
+  module: string | null;
+  variant: string | null;
+}
+
+export interface OfferView {
+  id: string;
+  expiresAt: string;
+}
+
+export interface AckStepView {
+  kind: 'INTRO' | 'RULES' | 'ROLE_REVEAL';
+  acked: boolean;
+  ackCount: number;
+  total: number;
+}
+
+export interface RevealedVote {
+  voterId: string;
+  targetId: string | null;
+}
+
+export interface VoteRoundView {
+  round: number;
+  allowedTargets: string[] | null;
+  status: 'open' | 'closed';
+  votedIds: string[];
+  /** Votes shown so far (paced reveal), or all of them once the round's reveal is complete. */
+  revealed: RevealedVote[];
+  revealTotal: number | null;
+  tiedIds: string[] | null;
+}
+
+export interface RoundtableView {
+  kind: 'ROUNDTABLE';
+  phase: 'debate' | 'voting' | 'awaiting_reveal' | 'revealing' | 'done';
+  votingOpensAt: string | null;
+  eligibleVoterIds: string[];
+  currentRound: number;
+  rounds: VoteRoundView[];
+  myVote: string | null;
+  outcome: { banishedId: string | null; method: 'plurality' | 'random' | 'none'; role: Role | null } | null;
+}
+
+export interface NightView {
+  kind: 'NIGHT';
+  recruitNight: boolean | null; // null for non-traitors (no leak of recruitment schedule beyond the rules)
+}
+
+export interface MorningView {
+  kind: 'MORNING';
+  variant: 'morning' | 'dawn';
+  victimId: string | null;
+  announced: boolean;
+}
+
+export interface MiniGameStepView {
+  kind: 'MINIGAME';
+  module: string;
+  name: string;
+  description: string;
+  teams: Array<{ id: string; name: string; memberIds: string[] }>;
+  myTeamId: string | null;
+  status: 'active' | 'done';
+  view: unknown;
+  result: { teams: Array<{ teamId: string; success: boolean; score: number }>; potDelta: number } | null;
+}
+
+export interface EndgameView {
+  kind: 'ENDGAME_DECISION';
+  phase: 'voting' | 'done';
+  eligibleVoterIds: string[];
+  votedIds: string[];
+  myChoice: 'END' | 'CONTINUE' | null;
+  result: { end: number; cont: number; decision: 'end' | 'continue' } | null;
+}
+
+export interface FinaleView {
+  kind: 'FINALE';
+}
+
+export type StepView = AckStepView | RoundtableView | NightView | MorningView | MiniGameStepView | EndgameView | FinaleView;
+
+export interface LairView {
+  traitorIds: string[];
+  canAct: boolean;
+  night: null | {
+    stepIndex: number;
+    recruitEnabled: boolean;
+    murderTargets: string[];
+    picks: { murder: Record<string, string | null>; recruit: Record<string, string | null> };
+    consensus: { murder: string | null; recruit: string | null };
+  };
+}
+
+export interface ChannelView {
+  id: string; // 'public' | 'traitors' | 'graveyard' | `team:${id}`
+  kind: 'public' | 'traitors' | 'graveyard' | 'team';
+  name: string;
+  canWrite: boolean;
+  locked: boolean;
+}
+
+export interface OutcomeView {
+  winner: 'faithful' | 'traitors';
+  reason: string;
+  roles: Record<string, { role: Role; originalRole: Role; recruitedAtStep: number | null }>;
+  payouts: Record<string, number>;
+  commitment: { hash: string; salt: string; verified: boolean } | null;
+}
+
+export interface HostView {
+  pending: Array<{ id: string; name: string }>;
+  advanceLabel: string | null;
+  canStartReveal: boolean;
+  ackCount: number | null;
+  scheduleMode: 'host_driven' | 'scheduled' | 'relative';
+}
+
+export interface LobbyView {
+  config: unknown; // GameConfig (public by nature)
+  plan: PublicStepSummary[];
+  viability: {
+    traitors: number;
+    aliveAtFinalRoundStart: number;
+    aliveAtEndgame: number;
+    warnings: Array<{ code: string; message: string; blocking: boolean }>;
+    table: Array<{ day: number; round: number | null; label: string; alive: number }>;
+  };
+  playerCount: number;
+}
+
+export interface ViewerState {
+  serverNow: string;
+  lastSeq: number;
+  game: {
+    id: string;
+    code: string;
+    name: string;
+    status: GameStatus;
+    theme: string;
+    day: number;
+    round: number | null;
+    stepIndex: number;
+    steps: PublicStepSummary[];
+    pot: number;
+    potLabel: string;
+    paused: boolean;
+    openedAt: string | null;
+    closesAt: string | null;
+    rehearsal: boolean;
+    traitorCount: number | null;
+    aliveCount: number;
+    commitmentHash: string | null;
+    oneDay: boolean;
+  };
+  me: {
+    id: string;
+    name: string;
+    avatar: Avatar;
+    isHost: boolean;
+    publicStatus: PublicStatus;
+    role: Role | null;
+    isGhost: boolean;
+    canVote: boolean;
+    pendingOffer: OfferView | null;
+  } | null;
+  players: PublicPlayer[];
+  step: StepView | null;
+  lair: LairView | null;
+  traitors: string[] | null;
+  channels: ChannelView[];
+  outcome: OutcomeView | null;
+  lobby: LobbyView | null;
+  host: HostView | null;
+}
+
+// ---------------------------------------------------------------------------
+// API input schemas (validated at the edge with zod).
+// ---------------------------------------------------------------------------
+
+export const PinSchema = z.string().regex(/^\d{4}$/, 'PIN must be 4 digits');
+export const NameSchema = z
+  .string()
+  .trim()
+  .min(1, 'Name required')
+  .max(24, 'Name too long')
+  .regex(/^[\p{L}\p{N} .'_-]+$/u, 'Letters, numbers, spaces and . \' _ - only');
+
+export const JoinSchema = z.object({ name: NameSchema, pin: PinSchema, avatar: AvatarSchema });
+export const LoginSchema = z.object({ name: NameSchema, pin: PinSchema });
+
+export const PlayerActionSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('Ack'), stepIndex: z.number().int() }),
+  z.object({ type: z.literal('CastVote'), round: z.number().int(), targetId: z.string().nullable() }),
+  z.object({ type: z.literal('SubmitNightPick'), kind: z.enum(['murder', 'recruit']), targetId: z.string().nullable() }),
+  z.object({ type: z.literal('RespondRecruitOffer'), offerId: z.string(), accept: z.boolean() }),
+  z.object({ type: z.literal('CastEndgameVote'), choice: z.enum(['END', 'CONTINUE']) }),
+  z.object({ type: z.literal('MiniGameAction'), action: z.unknown() }),
+]);
+export type PlayerAction = z.infer<typeof PlayerActionSchema>;
+
+export const HostActionSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('ApprovePlayer'), playerId: z.string() }),
+  z.object({ type: z.literal('RejectPlayer'), playerId: z.string() }),
+  z.object({ type: z.literal('RemovePlayer'), playerId: z.string() }),
+  z.object({ type: z.literal('SetInactive'), playerId: z.string(), inactive: z.boolean() }),
+  z.object({ type: z.literal('EditConfig'), config: z.unknown() }),
+  z.object({ type: z.literal('StartGame') }),
+  z.object({ type: z.literal('HostAdvance'), stepIndex: z.number().int() }),
+  z.object({ type: z.literal('HostExtend'), minutes: z.number().int().min(1).max(24 * 60) }),
+  z.object({ type: z.literal('HostPause') }),
+  z.object({ type: z.literal('HostResume') }),
+  z.object({ type: z.literal('HostSkip'), stepIndex: z.number().int() }),
+  z.object({ type: z.literal('StartReveal') }),
+  z.object({ type: z.literal('SyncBuzz') }),
+  z.object({ type: z.literal('ResetPin'), playerId: z.string(), pin: PinSchema }),
+]);
+export type HostAction = z.infer<typeof HostActionSchema>;
+
+export const ChatSendSchema = z.object({ body: z.string().trim().min(1).max(500) });
+
+export interface ChatMessageView {
+  id: string;
+  channel: string;
+  senderId: string | null; // null = system message
+  body: string;
+  createdAt: string;
+  seq: number;
+}
