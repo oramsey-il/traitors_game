@@ -6,7 +6,7 @@ import { api, buzz, formatRemaining, useGame, useNow } from '@/lib/client';
 import { ChannelTabs, ChatPane } from './Chat';
 import { HostPanel } from './HostPanel';
 import { JoinForm } from './JoinForm';
-import { Lair } from './Lair';
+import { BuzzOverlay, CoverScreen, Diary, SecretMissionCard, useTripleTap } from './InPerson';
 import { Lobby } from './Lobby';
 import { Notes, Players } from './Players';
 import { DeviceSettings, useServiceWorker } from './DeviceSettings';
@@ -15,7 +15,7 @@ import { RulesText } from './Rules';
 import { StepCard } from './StepCard';
 import { Card, Title, Toaster } from './ui';
 
-type Tab = 'game' | 'chat' | 'players' | 'notes' | 'rules' | 'lair';
+type Tab = 'game' | 'chat' | 'players' | 'notes' | 'rules' | 'diary';
 
 export function GameApp({ code }: { code: string }) {
   const g = useGame(code);
@@ -25,6 +25,8 @@ export function GameApp({ code }: { code: string }) {
   const [channel, setChannel] = useState('public');
   const [hostOpen, setHostOpen] = useState(false);
   const [flash, setFlash] = useState(0);
+  const [cover, setCover] = useState(false);
+  const coverTap = useTripleTap(() => setCover(true));
   const now = useNow(g.serverOffset);
   useServiceWorker();
 
@@ -38,7 +40,7 @@ export function GameApp({ code }: { code: string }) {
           buzz(e.type === 'SYNC_BUZZ' ? [200, 80, 200] : [80]);
           setFlash((x) => x + 1);
         }
-        if (e.type === 'STEP_OPENED') setTab((t) => (t === 'lair' ? t : 'game'));
+        if (e.type === 'STEP_OPENED') setTab((t) => (t === 'diary' ? t : 'game'));
       }),
     [onEvent],
   );
@@ -63,6 +65,7 @@ export function GameApp({ code }: { code: string }) {
   const step = s.game.steps[s.game.stepIndex];
   const remaining = s.game.closesAt && now ? new Date(s.game.closesAt).getTime() - now : null;
   const unreadTotal = s.channels.filter((c) => c.id !== 'traitors').reduce((a, c) => a + (g.unread[c.id] ?? 0), 0);
+  const latestMission = s.secretMissions?.at(-1);
   const chatChannels = s.channels.filter((c) => c.id !== 'traitors' || s.game.status === 'finished');
 
   const tabs: Array<{ id: Tab; label: string; icon: string; badge?: number }> = [
@@ -71,7 +74,8 @@ export function GameApp({ code }: { code: string }) {
     ...(lobby ? [] : [{ id: 'players' as Tab, label: 'Players', icon: '👥' }]),
     ...(lobby ? [] : [{ id: 'notes' as Tab, label: 'Notes', icon: '📝' }]),
     { id: 'rules', label: 'Rules', icon: '📜' },
-    ...(s.lair && s.game.status !== 'finished' ? [{ id: 'lair' as Tab, label: 'Lair', icon: '🕯️', badge: g.unread.traitors ?? 0 }] : []),
+    // Same tab, name and icon on every phone, and never a badge, so a glance reveals nothing (section 12.3).
+    ...(!lobby && s.game.status !== 'finished' ? [{ id: 'diary' as Tab, label: 'Diary', icon: '📔' }] : []),
   ];
 
   return (
@@ -80,7 +84,9 @@ export function GameApp({ code }: { code: string }) {
       <header key={flash} className={`sticky top-0 z-30 border-b border-edge bg-ink/95 px-4 py-2 backdrop-blur ${flash ? 'flash' : ''}`}>
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <p className="font-display truncate text-lg text-gold">{s.game.name}</p>
+            <button type="button" onClick={coverTap} className="font-display block max-w-full truncate text-left text-lg text-gold">
+              {s.game.name}
+            </button>
             <p className="truncate text-xs text-muted">
               {lobby
                 ? `Lobby · ${s.game.code}`
@@ -111,6 +117,7 @@ export function GameApp({ code }: { code: string }) {
       </header>
 
       <main className="flex-1 px-4 pb-28 pt-4">
+        {tab === 'game' && !lobby && latestMission && !latestMission.done ? <SecretMissionCard m={latestMission} g={g} /> : null}
         {tab === 'game' ? lobby ? <Lobby s={s} g={g} /> : <StepCard s={s} g={g} openChannel={(id) => { setChannel(id); setTab('chat'); }} /> : null}
         {tab === 'chat' ? (
           <div className="flex flex-col gap-2">
@@ -129,7 +136,7 @@ export function GameApp({ code }: { code: string }) {
             <DeviceSettings code={s.game.code} />
           </div>
         ) : null}
-        {tab === 'lair' && s.lair ? <Lair s={s} g={g} /> : null}
+        {tab === 'diary' ? <Diary s={s} g={g} /> : null}
       </main>
 
       <nav className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-edge bg-ink/95 backdrop-blur">
@@ -150,6 +157,8 @@ export function GameApp({ code }: { code: string }) {
           ))}
         </div>
       </nav>
+      <BuzzOverlay s={s} offset={g.serverOffset} />
+      {cover ? <CoverScreen onExit={() => setCover(false)} /> : null}
       {s.host ? <HostPanel s={s} g={g} open={hostOpen} onClose={() => setHostOpen(false)} /> : null}
     </div>
   );

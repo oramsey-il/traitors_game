@@ -52,7 +52,7 @@ export function Lair({ s, g }: { s: ViewerState; g: GameHook }) {
   return (
     <div className="flex flex-col gap-4">
       <Card className="border-traitor/40">
-        <Title sub={lair.canAct ? 'Only traitors can see this.' : 'You were banished. You can still read the lair.'}>The lair</Title>
+        <Title sub={lair.canAct ? 'The lair. Only traitors can see this.' : 'The lair. You were banished, but you can still read it.'}>Diary</Title>
         <div className="flex flex-wrap gap-3">
           {lair.traitorIds.map((id) => {
             const p = byId(id);

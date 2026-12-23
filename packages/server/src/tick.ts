@@ -31,12 +31,23 @@ export async function startTickWorker(opts: { bots?: boolean } = {}) {
     try {
       const db = await getDb();
       const due = await dueGames(db, clock.now());
+      // One broken game must never stall the others: isolate each one.
       for (const { id } of due) {
-        const res = await runCommand(id, { type: 'Tick' });
-        if (!res.ok) console.warn(`[tick] ${id}: ${res.error}`);
+        try {
+          const res = await runCommand(id, { type: 'Tick' });
+          if (!res.ok) console.warn(`[tick] ${id}: ${res.error}`);
+        } catch (e) {
+          console.error(`[tick] ${id} error`, e instanceof Error ? e.message : e);
+        }
       }
       if (opts.bots) {
-        for (const { id } of await botGames(db)) await runBotTurn(id);
+        for (const { id } of await botGames(db)) {
+          try {
+            await runBotTurn(id);
+          } catch (e) {
+            console.error(`[bots] ${id} error`, e instanceof Error ? e.message : e);
+          }
+        }
       }
     } catch (e) {
       console.error('[tick] error', e instanceof Error ? e.message : e);

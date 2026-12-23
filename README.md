@@ -2,7 +2,7 @@
 
 A mobile-first web app for playing a *Traitors*-style social deduction game with friends, over one evening or several days. The full product spec is in [docs/TRAITORS_SPEC.md](docs/TRAITORS_SPEC.md).
 
-**Status (23 Dec 2026):** M0, M1 and M2 are built. A complete game is playable on phones: lobby, roles, five missions drawn at random, chat with reactions/replies/mentions/typing, round table with tie revote, nights, recruitment, the endgame, finale and replay, plus a table screen, sounds, host clock speed-up, PWA install and web push. M3–M4 are not started (see "Not built yet").
+**Status (23 Dec 2026):** M0–M3 are built. A complete game is playable on phones: lobby, roles, five missions drawn at random, chat with reactions/replies/mentions/typing, round table with tie revote, nights, recruitment, the endgame, finale and replay, plus a table screen, sounds, host clock speed-up, PWA install and web push. M3 adds secret (decoy) mission cards, room buzzes, an in-person challenge, the live plan editor, cover mode and the Diary. M4 is not started (see "Not built yet").
 
 ## Missions
 
@@ -15,6 +15,9 @@ Each game draws its missions at random from the pool ticked in the lobby (never 
 | Atlas Relay | Same, geography questions | Same |
 | Rare Finds | Name things that fit a prompt; rarer answers score more, each counts once per team | Doubles up or gives a near-miss |
 | Coin Pool | Secretly put some of a private 2–5 coin hand into the pool; only totals shown | Skims and blames the deal |
+| In-person Challenge | A physical team challenge in the room (10 cards, e.g. Human Knot). The host starts a countdown on every phone and the table screen, then marks each team Won or Lost | A private note tells each traitor to fumble without being seen |
+
+The in-person challenge is not in the default pool. Tick it in the lobby, or switch a mission to it from **Host controls → Edit plan**.
 
 Question banks are in `packages/engine/src/content/` (300 quiz questions, 140 of them geography; 60 rare-answer prompts). Add more in the same format; `pnpm test` checks them.
 
@@ -34,6 +37,16 @@ pnpm dev                 # http://localhost:3000
 
 Friends on the same Wi-Fi can join at `http://<your-ip>:3000`.
 
+## In the room (M3)
+
+From **Host controls**:
+
+- **Buzz cards:** every phone vibrates and shows the same full-screen card ("Look around the room.", your own text…). The table screen shows it too.
+- **Send secret missions:** every living player gets a "Within 5 minutes…" card at the same moment. Traitors' cards are real (they name a non-traitor); everyone else's are harmless decoys, so having a card proves nothing. Players hold to read and tap Done. In a 1-day game this happens automatically when night falls; in multi-day games press the button (or tick it in the lobby).
+- **Edit plan:** reorder, remove or add upcoming missions, round tables and nights, and choose which mission comes next. The server re-checks the plan rules and refuses edits that would leave too few players.
+
+On every phone: the **Diary** tab (local hunches and a mission log for everyone; the lair for traitors, so the tab itself gives nothing away), and **cover mode**: triple-tap the game name to show a plain notes page, triple-tap "Notes" to come back.
+
 ## Checks
 
 ```sh
@@ -44,6 +57,8 @@ pnpm sim 300             # 300 random bot games through the engine; fails on any
 pnpm build && PLATFORM_KEY=k DEV_TOOLS=1 pnpm start   # then, in another shell:
 npx tsx scripts/http-bots.ts http://localhost:3000 4 k   # 9 HTTP clients play a 4-day game end to end
 npx tsx scripts/ui-smoke.ts http://localhost:3000 k ./shots   # drives the real UI in Chromium, screenshots each step
+npx tsx scripts/mission-shots.ts http://localhost:3000 k ./shots   # each remote mission + table screen + chat
+npx tsx scripts/m3-shots.ts http://localhost:3000 k ./shots        # challenge, buzz, plan editor, secret card, Diary, cover mode
 ```
 
 ## Deploy (Railway)
@@ -87,7 +102,11 @@ apps/web          Next.js 16: thin API routes, mobile UI
 - **Coin Pool** deals each player a private hand of 2–5 coins per round (instead of a fixed 0–5), so a low total is deniable.
 - **Push texts are identical for every role** ("Night falls.", "Someone mentioned you in chat."). Recruit offers do not push; the morning push covers them. Sounds and haptics fire only for public events, so a traitor's phone never makes a noise anyone else's doesn't.
 - **Notes** stay on the phone (local storage), not synced to the server.
+- **Diary tab replaces the Lair tab** for everyone. Faithful see private hunches and a mission log; traitors see the lair there too. Everyone has the same tab and no badge, so a glance at someone's screen gives nothing away. Hunches are local only.
+- **Secret missions are automatic only in 1-day games.** In multi-day games (NYE) the host presses "Send secret missions" when the group is together, because sending them overnight to scattered players would not work.
+- **Plan edits** check viability with the public traitor count only (the host stays role-blind), so the server may refuse an edit that would leave too few players.
+- **Old saved games:** games created before M3 have no in-person settings; they are treated as "secret missions off". One game failing a tick no longer stops other games' timers.
 
-## Not built yet (M3–M4)
+## Not built yet (M4)
 
-M3: decoy missions and mission bank, cover mode, in-person challenge shell, live plan editor. M4: rematch, admin delete and data purge, rate-limit hardening beyond the basics, Sentry, soak and restart tests.
+M4: rematch, admin delete and data purge, rate-limit hardening beyond the basics, Sentry, soak and restart tests.

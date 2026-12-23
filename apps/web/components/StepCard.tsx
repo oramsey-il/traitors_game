@@ -259,7 +259,7 @@ function Tally({ s, votes }: { s: ViewerState; votes: Array<{ targetId: string |
   );
 }
 
-/** Every phone shows the same night screen (section 8.4). Traitor controls live in the Lair tab. */
+/** Every phone shows the same night screen (section 8.4). Traitor controls live in the Diary tab. */
 function Night({ s }: { s: ViewerState }) {
   return (
     <section className="card flex min-h-[50dvh] flex-col items-center justify-center bg-gradient-to-b from-[#0b1020] to-[#05060a] p-6 text-center">

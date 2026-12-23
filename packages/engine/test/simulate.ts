@@ -91,7 +91,17 @@ export function perturb(s: GameState, viewerId: string | null, rng: Rng): GameSt
   p.offers = p.offers.filter((o) => o.targetId === viewerId);
   if (p.morning) p.morning.recruitTargetId = null;
 
-  // 5. Mission secrets (hands, private answers, jams, other teams' live state).
+  // 5. Other players' secret mission cards (and whether they ticked them off).
+  for (const b of p.secretMissions ?? []) {
+    for (const id of Object.keys(b.cards)) {
+      if (id === viewerId) continue;
+      b.cards[id] = { text: `card ${rng.int(1000)}`, real: rng.int(2) === 0 };
+      if (rng.int(2)) b.done[id] = 'x';
+      else delete b.done[id];
+    }
+  }
+
+  // 6. Mission secrets (hands, private answers, jams, other teams' live state).
   if (p.minigame) {
     const mod = getModule(p.minigame.module);
     if (mod.perturb) p.minigame.state = mod.perturb(p.minigame.state, viewerId, rng, p.minigame.teams);

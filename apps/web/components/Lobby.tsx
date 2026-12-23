@@ -167,6 +167,7 @@ function Settings({ s, g }: { s: ViewerState; g: GameHook }) {
       delete next.schedule.mode;
       delete next.schedule.revoteMinutes;
       delete next.recruitment.offerTimeoutMinutes;
+      if (next.inPerson) delete next.inPerson.secretMissionsAtNight;
     }
     const r = await g.host({ type: 'EditConfig', config: next });
     if (!r.ok) toast(r.error);
@@ -282,12 +283,17 @@ function Settings({ s, g }: { s: ViewerState; g: GameHook }) {
                 />
                 <span>
                   <b>{m.name}</b>
+                  {m.inPerson ? <span className="ml-1 rounded bg-gold/20 px-1 text-[10px] text-gold">in person</span> : null}
                   <span className="block text-xs text-muted">{m.description}</span>
                 </span>
               </label>
             );
           })}
         </div>
+        <label className="mt-2 flex items-center gap-2">
+          <input type="checkbox" checked={!!draft.inPerson?.secretMissionsAtNight} onChange={(e) => set(['inPerson', 'secretMissionsAtNight'], e.target.checked)} /> Secret mission cards
+          for everyone when night falls (best in the same room)
+        </label>
         <label className="mt-2 flex items-center gap-2">
           <input type="checkbox" checked={draft.miniGames.shuffle !== false} onChange={(e) => set(['miniGames', 'shuffle'], e.target.checked)} /> Random order (drawn when the game starts)
         </label>

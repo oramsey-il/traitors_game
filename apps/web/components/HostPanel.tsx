@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { stepLabel } from '@traitors/engine';
 import type { ViewerState } from '@traitors/shared';
 import { type GameHook, api, formatClock } from '@/lib/client';
+import { PlanEditor } from './PlanEditor';
 import { Avatar, Sheet, toast } from './ui';
 
 /**
@@ -15,6 +16,8 @@ export function HostPanel({ s, g, open, onClose }: { s: ViewerState; g: GameHook
   const [pinFor, setPinFor] = useState<string | null>(null);
   const [pin, setPin] = useState('');
   const [tableUrl, setTableUrl] = useState<string | null>(null);
+  const [card, setCard] = useState('');
+  const [editing, setEditing] = useState(false);
 
   async function makeTableLink() {
     if (tableUrl && !confirm('Make a new link? The old one stops working.')) return;
@@ -103,8 +106,39 @@ export function HostPanel({ s, g, open, onClose }: { s: ViewerState; g: GameHook
                 Pause the game
               </button>
             )}
-            <button className="btn btn-ghost text-sm" onClick={() => run({ type: 'SyncBuzz' }, 'Buzz sent')}>
-              Buzz all
+            <button className="btn btn-ghost text-sm" onClick={() => setEditing(true)}>
+              Edit plan
+            </button>
+          </div>
+
+          <div className="rounded-xl bg-black/20 p-3">
+            <p className="text-sm">
+              In the room <span className="text-muted">· every phone buzzes and shows the same card</span>
+            </p>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {BUZZ_CARDS.map((c) => (
+                <button key={c} className="rounded-full bg-black/40 px-2.5 py-1 text-xs" onClick={() => run({ type: 'SyncBuzz', card: c }, 'Buzz sent')}>
+                  {c}
+                </button>
+              ))}
+            </div>
+            <form
+              className="mt-2 flex gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void run({ type: 'SyncBuzz', card: card.trim() || null }, 'Buzz sent');
+                setCard('');
+              }}
+            >
+              <input className="input flex-1 text-sm" value={card} maxLength={140} onChange={(e) => setCard(e.target.value)} placeholder="Your own card (optional)" aria-label="Buzz card" />
+              <button className="btn btn-ghost px-3 text-sm">Buzz</button>
+            </form>
+            <button
+              className="btn btn-ghost mt-2 w-full text-sm"
+              disabled={s.game.status !== 'running'}
+              onClick={() => confirm('Send everyone a secret mission card now? Traitors get real ones, everyone else decoys.') && run({ type: 'SendSecretMissions' }, 'Secret missions sent')}
+            >
+              Send secret missions
             </button>
           </div>
           <div className="rounded-xl bg-black/20 p-3">
@@ -179,6 +213,9 @@ export function HostPanel({ s, g, open, onClose }: { s: ViewerState; g: GameHook
       ) : (
         <p className="text-sm text-muted">Nothing to manage right now.</p>
       )}
+      {editing ? <PlanEditor key={`${s.game.stepIndex}:${s.game.steps.length}`} s={s} g={g} onClose={() => setEditing(false)} /> : null}
     </Sheet>
   );
 }
+
+const BUZZ_CARDS = ['Look around the room.', 'Stand next to someone you trust.', 'Nothing to see here.', 'Swap seats with someone.', 'Point at your top suspect on 3.'];

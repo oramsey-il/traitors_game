@@ -172,6 +172,16 @@ export const GameConfig = z.object({
     })
     .prefault({}),
 
+  inPerson: z
+    .object({
+      /** Every phone gets a secret mission card when night falls (section 12.9). Default on for 1-day games. */
+      secretMissionsAtNight: z.boolean().default(false),
+      /** Optional replacement card banks; `{name}` becomes a player's name. */
+      decoyCards: z.array(z.string().min(5).max(200)).max(100).optional(),
+      traitorCards: z.array(z.string().min(5).max(200)).max(100).optional(),
+    })
+    .prefault({}),
+
   planOverrides: z.record(z.string(), z.array(StepSpecSchema)).optional(),
   rehearsal: z
     .object({ enabled: z.boolean().default(false), speed: z.number().min(1).max(600).default(1) })
@@ -197,6 +207,9 @@ export function parseConfig(raw: unknown): GameConfigT {
     const recruitment: Loose = isObj(input.recruitment) ? input.recruitment : {};
     if (recruitment.offerTimeoutMinutes === undefined) recruitment.offerTimeoutMinutes = 10;
     input.recruitment = recruitment;
+    const inPerson: Loose = isObj(input.inPerson) ? input.inPerson : {};
+    if (inPerson.secretMissionsAtNight === undefined) inPerson.secretMissionsAtNight = true;
+    input.inPerson = inPerson;
   }
   return GameConfig.parse(input);
 }

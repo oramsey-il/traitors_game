@@ -8,6 +8,8 @@ export interface ViewerInfo {
   isGhost: boolean;
   /** True when this player's traitor powers are active in mini-games. */
   canSabotage: boolean;
+  /** The host (public knowledge); used by host-judged in-person missions. */
+  isHost?: boolean;
 }
 
 export interface Participant extends ViewerInfo {

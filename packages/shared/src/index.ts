@@ -56,6 +56,9 @@ export const EVENT_TYPES = {
   STEP_CLOSED: 'public',
   STEP_EXTENDED: 'public',
   SPEED_CHANGED: 'public',
+  PLAN_EDITED: 'public',
+  SECRET_MISSIONS_SENT: 'public',
+  SECRET_MISSION_DONE: 'players',
   ACK_PROGRESS: 'public',
   CHAT_MESSAGE: 'any',
   CHAT_REACTION: 'any',
@@ -291,6 +294,8 @@ export interface ViewerState {
     rehearsal: boolean;
     /** Host clock acceleration (1 = real time). */
     speed: number;
+    /** Latest synchronised buzz card, identical on every phone. */
+    buzz: { id: string; at: string; card: string | null } | null;
     traitorCount: number | null;
     aliveCount: number;
     commitmentHash: string | null;
@@ -310,6 +315,8 @@ export interface ViewerState {
   players: PublicPlayer[];
   step: StepView | null;
   lair: LairView | null;
+  /** My own secret mission cards, newest last. Same shape whatever my role. */
+  secretMissions: Array<{ batchId: string; text: string; sentAt: string; done: boolean }> | null;
   traitors: string[] | null;
   channels: ChannelView[];
   outcome: OutcomeView | null;
@@ -334,6 +341,7 @@ export const LoginSchema = z.object({ name: NameSchema, pin: PinSchema });
 
 export const PlayerActionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('Ack'), stepIndex: z.number().int() }),
+  z.object({ type: z.literal('CompleteSecretMission'), batchId: z.string().max(40) }),
   z.object({ type: z.literal('CastVote'), round: z.number().int(), targetId: z.string().nullable() }),
   z.object({ type: z.literal('SubmitNightPick'), kind: z.enum(['murder', 'recruit']), targetId: z.string().nullable() }),
   z.object({ type: z.literal('RespondRecruitOffer'), offerId: z.string(), accept: z.boolean() }),
@@ -355,7 +363,23 @@ export const HostActionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('HostResume') }),
   z.object({ type: z.literal('HostSkip'), stepIndex: z.number().int() }),
   z.object({ type: z.literal('StartReveal') }),
-  z.object({ type: z.literal('SyncBuzz') }),
+  z.object({ type: z.literal('SyncBuzz'), card: z.string().trim().max(140).nullish() }),
+  z.object({ type: z.literal('SendSecretMissions') }),
+  z.object({
+    type: z.literal('EditPlan'),
+    stepIndex: z.number().int(),
+    steps: z
+      .array(
+        z.object({
+          keep: z.number().int().optional(),
+          kind: z.enum(['MINIGAME', 'ROUNDTABLE', 'NIGHT', 'MORNING', 'ENDGAME_DECISION']).optional(),
+          day: z.number().int().min(1).max(60).optional(),
+          module: z.string().max(40).nullish(),
+        }),
+      )
+      .min(1)
+      .max(80),
+  }),
   z.object({ type: z.literal('HostSetSpeed'), speed: z.union([z.literal(1), z.literal(2), z.literal(5), z.literal(10), z.literal(30), z.literal(60)]) }),
   z.object({ type: z.literal('ResetPin'), playerId: z.string(), pin: PinSchema }),
 ]);

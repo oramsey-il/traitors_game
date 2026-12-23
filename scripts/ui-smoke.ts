@@ -96,9 +96,10 @@ for (let i = 0; i < 20; i++) {
 await shot('banished');
 await advance();
 await shot('night');
-if (await page.getByRole('button', { name: /Lair/ }).count()) {
-  await page.getByRole('button', { name: /Lair/ }).click();
-  await shot('lair');
+if (await page.getByRole('button', { name: 'Dismiss' }).count()) await page.getByRole('button', { name: 'Dismiss' }).click();
+if (await page.getByRole('button', { name: /Diary/ }).count()) {
+  await page.getByRole('button', { name: /Diary/ }).click();
+  await shot('diary');
   await page.getByRole('button', { name: /Game/ }).click();
 }
 await advance();

@@ -2,6 +2,7 @@ import type { Avatar, EngineEvent, EventType, HostAction, PlayerAction } from '@
 import { type GameConfigT, maxTraitors, parseConfig, traitorCountFor } from './config';
 import { getModule, AVAILABLE_MODULES } from './minigames/registry';
 import { shuffle as shuffleList } from './rng';
+import { DECOY_CARDS, TRAITOR_CARDS } from './content/secret';
 import { partition } from './minigames/teams';
 import type { Participant, ViewerInfo } from './minigames/types';
 import { type PlanStep, assignModules, checkViability, generatePlan, validatePlan } from './plan';
@@ -10,6 +11,7 @@ import { computeWindow, localDate, revoteMs } from './schedule';
 import {
   type GameState,
   type PlayerState,
+  type SecretBatch,
   type StepState,
   type VoteRound,
   aliveFaithfulIds,
@@ -313,8 +315,18 @@ function handle(s: GameState, cmd: Command, ctx: Ctx, out: EngineEvent[]) {
     case 'SyncBuzz': {
       requireHost(a);
       requireStarted(s);
-      em.pub('SYNC_BUZZ', { at: ctx.now.toISOString(), reason: 'host' });
-      return;
+      return syncBuzz(s, ctx, em, 'host', cmd.card ?? null);
+    }
+    case 'SendSecretMissions': {
+      requireHost(a);
+      requireRunning(s);
+      return sendSecretMissions(s, ctx, em);
+    }
+    case 'EditPlan': {
+      requireHost(a);
+      requireStarted(s);
+      if (cmd.stepIndex !== s.stepIndex) fail('The game moved on while you were editing. Open the editor again.');
+      return editPlan(s, cmd.steps, ctx, em);
     }
 
     // ---- players ----
@@ -344,6 +356,15 @@ function handle(s: GameState, cmd: Command, ctx: Ctx, out: EngineEvent[]) {
     case 'MiniGameAction':
       requireRunning(s);
       return miniGameAction(s, a, cmd.action, ctx, em);
+    case 'CompleteSecretMission': {
+      if (s.status !== 'running' && s.status !== 'paused') fail('The game is not running.');
+      const b = (s.secretMissions ?? []).find((x) => x.id === cmd.batchId);
+      if (!b || !b.cards[a.id]) fail('No such mission.', 404);
+      if (b!.done[a.id]) return;
+      b!.done[a.id] = ctx.now.toISOString();
+      em.players('SECRET_MISSION_DONE', [a.id], { batchId: b!.id });
+      return;
+    }
   }
 }
 
@@ -488,7 +509,8 @@ function openStep(s: GameState, idx: number, ctx: Ctx, em: Emitter): void {
         recruitEnabled: st.recruitNight && s.config.recruitment.mode !== 'off',
         picks: { murder: {}, recruit: {} },
       };
-      em.pub('SYNC_BUZZ', { at: now, reason: 'night' });
+      syncBuzz(s, ctx, em, 'night', 'Night falls.');
+      if (inPersonOf(s).secretMissionsAtNight) sendSecretMissions(s, ctx, em);
       break;
     case 'MORNING':
       openMorning(s, idx, ctx, em);
@@ -595,6 +617,107 @@ function shiftTimers(s: GameState, delta: number) {
     s.roundtable.revealNextAt = shift(s.roundtable.revealNextAt);
   }
   for (const o of s.offers) if (o.status === 'pending') o.expiresAt = shift(o.expiresAt);
+}
+
+// ---------------------------------------------------------------------------
+// In-person ploys (section 12): buzz cards and secret missions
+// ---------------------------------------------------------------------------
+
+function syncBuzz(s: GameState, ctx: Ctx, em: Emitter, reason: string, card: string | null) {
+  s.lastBuzz = { id: nextId(s, 'z'), at: ctx.now.toISOString(), card };
+  em.pub('SYNC_BUZZ', { at: ctx.now.toISOString(), reason, card });
+}
+
+/**
+ * Every player in the game gets a card at the same moment, in the same format.
+ * Alive traitors get a real sabotage card; everyone else a harmless decoy.
+ */
+function sendSecretMissions(s: GameState, ctx: Ctx, em: Emitter) {
+  const ip = inPersonOf(s);
+  const decoys = ip.decoyCards?.length ? ip.decoyCards : DECOY_CARDS;
+  const real = ip.traitorCards?.length ? ip.traitorCards : TRAITOR_CARDS;
+  const alive = s.players.filter(isAlive);
+  const cards: SecretBatch['cards'] = {};
+  for (const p of s.players.filter(inGame)) {
+    const traitor = isAlive(p) && roleOf(s, p.id) === 'traitor';
+    // Traitors aim at non-traitors; decoys name anyone else.
+    const names = alive.filter((x) => x.id !== p.id && (!traitor || roleOf(s, x.id) !== 'traitor'));
+    const target = names.length ? names[ctx.rng.int(names.length)]!.name : 'someone';
+    const bank = traitor ? real : decoys;
+    cards[p.id] = { text: bank[ctx.rng.int(bank.length)]!.replaceAll('{name}', target), real: traitor };
+  }
+  const batch: SecretBatch = { id: nextId(s, 'sm'), sentAt: ctx.now.toISOString(), stepIdx: s.stepIndex, cards, done: {} };
+  s.secretMissions = [...(s.secretMissions ?? []), batch];
+  syncBuzz(s, ctx, em, 'secret_missions', 'A secret mission has arrived.');
+  em.pub('SECRET_MISSIONS_SENT', { batchId: batch.id, at: batch.sentAt });
+}
+
+// ---------------------------------------------------------------------------
+// Live plan editing (section 18, M3): the host rewrites the upcoming steps.
+// ---------------------------------------------------------------------------
+
+const EDITABLE = new Set(['MINIGAME', 'ROUNDTABLE', 'NIGHT', 'MORNING', 'ENDGAME_DECISION']);
+
+function editPlan(
+  s: GameState,
+  specs: Array<{ keep?: number; kind?: string; day?: number; module?: string | null }>,
+  ctx: Ctx,
+  em: Emitter,
+) {
+  const cur = currentStep(s);
+  if (!cur) fail('Nothing to edit.');
+  if (cur!.kind === 'FINALE') fail('The game is over.');
+  const head = s.steps.slice(0, s.stepIndex + 1);
+  const pending = new Map(s.steps.slice(s.stepIndex + 1).filter((x) => x.status === 'pending').map((x) => [x.idx, x]));
+  const used = new Set<number>();
+  const oneDay = s.config.days === 1;
+  let prev: PlanStep = cur!;
+  let lastModule = [...head].reverse().find((x) => x.kind === 'MINIGAME')?.module ?? null;
+  const tail: PlanStep[] = [];
+  for (const sp of specs) {
+    let step: PlanStep;
+    if (sp.keep !== undefined) {
+      const old = pending.get(sp.keep);
+      if (!old || used.has(sp.keep)) fail('The plan changed. Open the editor again.');
+      used.add(sp.keep);
+      step = { kind: old!.kind, day: old!.day, round: old!.round, module: old!.module, variant: old!.variant, recruitNight: old!.recruitNight };
+    } else {
+      if (!sp.kind || !EDITABLE.has(sp.kind)) fail('You can only add missions, round tables, nights, mornings and the endgame.');
+      step = {
+        kind: sp.kind as PlanStep['kind'],
+        day: prev.day,
+        round: prev.round,
+        module: null,
+        variant: sp.kind === 'MORNING' && oneDay ? 'dawn' : null,
+        recruitNight: false,
+      };
+    }
+    if (sp.day !== undefined && !oneDay) step.day = sp.day;
+    if (step.kind === 'MINIGAME') {
+      if (sp.module && AVAILABLE_MODULES.includes(sp.module)) step.module = sp.module;
+      else if (sp.keep === undefined || sp.module === null) step.module = shuffleMissions([{ ...step, module: null }], s.config, ctx, lastModule)[0]!.module;
+      lastModule = step.module;
+    }
+    tail.push(step);
+    prev = step;
+  }
+  if (oneDay) {
+    // Renumber rounds: each mission starts a new round.
+    let round = cur!.round ?? 1;
+    for (const st of tail) {
+      if (st.kind === 'MINIGAME') round += 1;
+      st.round = round;
+    }
+  }
+  const full: PlanStep[] = [...head, ...tail];
+  const errors = validatePlan(full);
+  if (errors.length) fail(errors.map((e) => e.message).join(' '));
+  // Role-blind viability: uses the public traitor count, never who is left.
+  const v = checkViability(tail, s.players.filter(isAlive).length, s.traitorCount ?? 1);
+  const blocking = v.warnings.filter((w) => w.blocking && w.code === 'few_survivors');
+  if (blocking.length) fail(blocking.map((w) => w.message).join(' '));
+  s.steps = [...s.steps.slice(0, s.stepIndex + 1), ...tail.map((p, i) => ({ ...p, idx: s.stepIndex + 1 + i, status: 'pending' as const, startedAt: null, endedAt: null }))];
+  em.pub('PLAN_EDITED', { from: s.stepIndex + 1, kinds: tail.map((p) => p.kind) });
 }
 
 /** Config as seen by the clock: a host speed-up behaves like rehearsal pacing. */
@@ -830,6 +953,11 @@ function closeVoting(s: GameState, ctx: Ctx, em: Emitter) {
   );
   rt.phase = 'awaiting_reveal';
   em.pub('VOTING_CLOSED', { round: r.round, votedIds: Object.keys(r.votes), total: r.revealOrder.length });
+}
+
+/** Games saved before M3 have no inPerson block in their stored config. */
+function inPersonOf(s: GameState): GameConfigT['inPerson'] {
+  return (s.config as Partial<GameConfigT>).inPerson ?? { secretMissionsAtNight: false };
 }
 
 function startReveal(s: GameState, ctx: Ctx, em: Emitter) {
@@ -1068,7 +1196,7 @@ function closeEndgame(s: GameState, ctx: Ctx, em: Emitter) {
 function viewerInfo(s: GameState, p: PlayerState): ViewerInfo {
   const role = roleOf(s, p.id) ?? 'faithful';
   const ghost = isGhost(p);
-  return { playerId: p.id, role, isGhost: ghost, canSabotage: role === 'traitor' && (!ghost || s.config.ghosts.traitorGhostsSabotage) };
+  return { playerId: p.id, role, isGhost: ghost, canSabotage: role === 'traitor' && (!ghost || s.config.ghosts.traitorGhostsSabotage), isHost: p.isHost };
 }
 
 export function miniGameViewerInfo(s: GameState, playerId: string): ViewerInfo | null {
@@ -1103,7 +1231,10 @@ function miniGameAction(s: GameState, a: PlayerState, action: unknown, ctx: Ctx,
   const res = mod.handleAction(mg!.state, viewerInfo(s, a), action, { now: ctx.now, rng: ctx.rng, teams: mg!.teams });
   if ('error' in res) return fail(res.error, 400);
   mg!.state = res.state;
-  for (const e of res.events) em.raw(e);
+  for (const e of res.events) {
+    em.raw(e);
+    if (e.type === 'SYNC_BUZZ') s.lastBuzz = { id: nextId(s, 'z'), at: ctx.now.toISOString(), card: typeof e.payload.card === 'string' ? e.payload.card : null };
+  }
   if (mod.isDone(mg!.state)) finishMinigame(s, ctx, em);
 }
 

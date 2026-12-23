@@ -33,6 +33,14 @@ export function RulesText({ s }: { s: ViewerState }) {
         <b className="text-gold">Ghosts.</b> Banished and murdered players keep playing missions and talk in the graveyard, but cannot vote. Ghosts promise not to reveal anything to
         the living.
       </p>
+      <p>
+        <b className="text-gold">Secret missions.</b> Sometimes every phone gets a secret mission card at once. Everyone gets one, so having one proves nothing. Most are harmless
+        decoys; the traitors’ cards are real. Hold to read it, then do it quietly.
+      </p>
+      <p>
+        <b className="text-gold">Diary.</b> Your private notes and hunches stay on this phone. Traitors plan in the same tab. Tap the game name three times to hide the screen behind
+        a notes page; tap “Notes” three times to come back.
+      </p>
       <p className="text-sm text-muted">Tip: hold your role card to see it; it hides when you let go. Keep your screen to yourself.</p>
     </div>
   );

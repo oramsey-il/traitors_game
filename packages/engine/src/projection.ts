@@ -108,6 +108,7 @@ export function project(
       closesAt: s.stepClosesAt,
       rehearsal: s.config.rehearsal.enabled,
       speed: s.speed ?? 1,
+      buzz: s.lastBuzz ? { ...s.lastBuzz } : null,
       traitorCount: s.traitorCount,
       aliveCount: s.players.filter(isAlive).length,
       commitmentHash: s.commitment?.hash ?? null,
@@ -129,6 +130,11 @@ export function project(
     players,
     step: stepView(s, meVisible ?? null),
     lair: iAmTraitor ? lairView(s, meVisible!, traitorIds!) : null,
+    secretMissions: meVisible
+      ? (s.secretMissions ?? [])
+          .filter((b) => b.cards[meVisible.id])
+          .map((b) => ({ batchId: b.id, text: b.cards[meVisible.id]!.text, sentAt: b.sentAt, done: !!b.done[meVisible.id] }))
+      : null,
     traitors: traitorIds,
     channels: meVisible ? channelsFor(s, meVisible.id) : [],
     outcome: finished ? outcomeView(s, opts.verifyCommitment) : null,

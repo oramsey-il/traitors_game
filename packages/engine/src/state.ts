@@ -95,6 +95,14 @@ export interface MiniGameRun {
   result: { teams: Array<{ teamId: string; success: boolean; score: number }>; potDelta: number } | null;
 }
 
+export interface SecretBatch {
+  id: string;
+  sentAt: string;
+  stepIdx: number;
+  cards: Record<string, { text: string; real: boolean }>;
+  done: Record<string, string>;
+}
+
 export interface Outcome {
   winner: 'faithful' | 'traitors';
   reason: string;
@@ -136,6 +144,10 @@ export interface GameState {
   speed?: number;
   /** Mission content (question and prompt ids) already used in this game. */
   usedContent?: string[];
+  /** Secret mission card batches (section 12.2), newest last. Cards are private to their holder. */
+  secretMissions?: SecretBatch[];
+  /** Latest synchronised buzz card (public). */
+  lastBuzz?: { id: string; at: string; card: string | null } | null;
   idCounter: number;
   outcome: Outcome | null;
 }

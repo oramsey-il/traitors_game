@@ -20,6 +20,8 @@ export function MissionBody(props: Props) {
       return <RareMission {...props} />;
     case 'coin_pool':
       return <CoinMission {...props} />;
+    case 'challenge':
+      return <ChallengeMission {...props} />;
     default:
       return <p className="text-sm text-muted">Unknown mission.</p>;
   }
@@ -350,6 +352,89 @@ function CoinMission(props: Props) {
           </span>
         ))}
       </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// In-person challenge (host-run)
+// ---------------------------------------------------------------------------
+
+interface ChallengeView {
+  title: string;
+  instructions: string;
+  props: string;
+  seconds: number;
+  timerEndsAt: string | null;
+  results: Array<{ teamId: string; won: boolean | null }>;
+  myNote: string | null;
+  canJudge: boolean;
+}
+
+function ChallengeMission(props: Props) {
+  const { step, g } = props;
+  const v = step.view as ChallengeView;
+  const { busy, act } = useAct(g);
+  const now = useNow(g.serverOffset);
+  const [showNote, setShowNote] = useState(false);
+  const left = v.timerEndsAt && now ? new Date(v.timerEndsAt).getTime() - now : null;
+
+  return (
+    <div className="flex flex-col gap-3">
+      {step.myTeamId ? <TeamHeader {...props} /> : null}
+      <div className="rounded-xl border border-gold/40 bg-gold/5 p-3">
+        <p className="font-display text-2xl text-gold">{v.title}</p>
+        <p className="mt-1 text-[15px] leading-relaxed">{v.instructions}</p>
+        <p className="mt-6 text-center font-mono text-5xl tabular-nums">
+          {left === null ? formatRemaining(v.seconds * 1000) : left > 0 ? formatRemaining(left) : 'Time!'}
+        </p>
+      </div>
+      {v.myNote ? (
+        <button
+          type="button"
+          className="min-h-[72px] select-none rounded-xl bg-black/40 p-3 text-center"
+          onPointerDown={() => setShowNote(true)}
+          onPointerUp={() => setShowNote(false)}
+          onPointerLeave={() => setShowNote(false)}
+          onContextMenu={(e) => e.preventDefault()}
+          aria-label="Hold to read your private note"
+        >
+          {showNote ? <span className="font-display text-lg">{v.myNote}</span> : <span className="text-muted">🤫 Hold to read your private note</span>}
+        </button>
+      ) : null}
+      {v.canJudge ? (
+        <div className="rounded-xl bg-black/25 p-3">
+          <p className="text-sm text-gold">Host: you run this one</p>
+          <p className="text-xs text-muted">Props: {v.props}</p>
+          <button className="btn btn-gold mt-2 w-full" disabled={busy} onClick={() => act({ type: 'start_timer' })}>
+            {v.timerEndsAt ? 'Restart the countdown' : `Start the ${v.seconds}s countdown`}
+          </button>
+          <ul className="mt-3 flex flex-col gap-2">
+            {v.results.map((r) => (
+              <li key={r.teamId} className="flex items-center justify-between gap-2 text-sm">
+                <span>{teamName(step, r.teamId)}</span>
+                <span className="flex gap-1">
+                  <button className={`btn px-3 py-1 text-xs ${r.won === true ? 'btn-gold' : 'btn-ghost'}`} disabled={busy} onClick={() => act({ type: 'result', teamId: r.teamId, won: true })}>
+                    Won
+                  </button>
+                  <button className={`btn px-3 py-1 text-xs ${r.won === false ? 'btn-gold' : 'btn-ghost'}`} disabled={busy} onClick={() => act({ type: 'result', teamId: r.teamId, won: false })}>
+                    Lost
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-xs text-muted">The mission ends when every team has a result.</p>
+        </div>
+      ) : (
+        <div className="flex flex-wrap gap-2 text-xs text-muted">
+          {v.results.map((r) => (
+            <span key={r.teamId} className="rounded-full bg-black/30 px-2 py-1">
+              {teamName(step, r.teamId)}: {r.won === null ? 'playing' : r.won ? 'won' : 'lost'}
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

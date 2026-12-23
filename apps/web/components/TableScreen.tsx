@@ -97,8 +97,13 @@ export function TableScreen({ code, token }: { code: string; token: string }) {
       </header>
 
       <section className="mt-10">
-        <Stage s={s} byId={byId} />
+        <Stage s={s} byId={byId} now={now} />
       </section>
+      {s.game.buzz && now && now - new Date(s.game.buzz.at).getTime() < 15_000 ? (
+        <div className="flash fixed inset-0 z-50 flex items-center justify-center bg-ink/95 p-16 text-center">
+          <p className="font-display text-7xl leading-tight text-gold">{s.game.buzz.card ?? 'Look up.'}</p>
+        </div>
+      ) : null}
 
       <section className="mt-12 grid grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] gap-4">
         {s.players
@@ -124,7 +129,7 @@ function Centered({ children }: { children: React.ReactNode }) {
   return <main className="grid min-h-dvh place-items-center p-8 text-center font-display text-3xl text-muted">{children}</main>;
 }
 
-function Stage({ s, byId }: { s: ViewerState; byId: (id: string | null) => PublicPlayer | undefined }) {
+function Stage({ s, byId, now }: { s: ViewerState; byId: (id: string | null) => PublicPlayer | undefined; now: number }) {
   if (s.game.status === 'lobby') {
     const origin = typeof window === 'undefined' ? '' : window.location.origin;
     return (
@@ -167,6 +172,24 @@ function Stage({ s, byId }: { s: ViewerState; byId: (id: string | null) => Publi
       );
     }
     case 'MINIGAME': {
+      if (st.module === 'challenge') {
+        const v = st.view as { title: string; instructions: string; seconds: number; timerEndsAt: string | null; results: Array<{ teamId: string; won: boolean | null }> };
+        const left = v.timerEndsAt && now ? new Date(v.timerEndsAt).getTime() - now : null;
+        return (
+          <div className="text-center">
+            <p className="font-display text-6xl text-gold">{v.title}</p>
+            <p className="mx-auto mt-4 max-w-4xl text-3xl leading-snug">{v.instructions}</p>
+            <p className="mt-8 font-mono text-[9rem] leading-none tabular-nums">{left === null ? formatRemaining(v.seconds * 1000) : left > 0 ? formatRemaining(left) : 'Time!'}</p>
+            <div className="mt-6 flex flex-wrap justify-center gap-4 text-3xl">
+              {v.results.map((r) => (
+                <span key={r.teamId} className="rounded-2xl bg-panel px-5 py-2">
+                  {st.teams.find((t) => t.id === r.teamId)?.name}: {r.won === null ? '…' : r.won ? 'won' : 'lost'}
+                </span>
+              ))}
+            </div>
+          </div>
+        );
+      }
       const summary = ((st.view as { summary?: Array<Record<string, unknown>> }).summary ?? []) as Array<Record<string, unknown> & { teamId: string }>;
       return (
         <div>
