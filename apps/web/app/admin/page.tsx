@@ -11,6 +11,7 @@ interface GameListItem {
   name: string;
   status: string;
   createdAt: string;
+  updatedAt: string;
 }
 
 /** Platform owner page: create games from presets, list existing games (section 15). */
@@ -29,12 +30,27 @@ export default function Admin() {
 
   // eslint-disable-next-line react-hooks/set-state-in-effect -- browser storage is only readable after hydration
   useEffect(() => setKey(localStorage.getItem('platformKey') ?? ''), []);
+  const [reload, setReload] = useState(0);
+  const [note, setNote] = useState<string | null>(null);
   useEffect(() => {
     if (!key && process.env.NODE_ENV === 'production') return;
     void fetch('/api/admin/games', { headers: { 'x-platform-key': key } })
       .then((r) => (r.ok ? r.json() : { games: [] }))
       .then((d: { games: GameListItem[] }) => setGames(d.games));
-  }, [key]);
+  }, [key, reload]);
+
+  async function manage(body: { op: 'delete'; code: string } | { op: 'purge'; days: number }) {
+    const res = await fetch('/api/admin/games', { method: 'POST', headers: { 'content-type': 'application/json', 'x-platform-key': key }, body: JSON.stringify(body) });
+    const data = (await res.json().catch(() => ({}))) as { deleted?: string[]; error?: string };
+    setNote(res.ok ? (data.deleted?.length ? `Deleted ${data.deleted.join(', ')}` : 'Nothing to delete') : (data.error ?? 'Failed'));
+    setReload((n) => n + 1);
+  }
+
+  function remove(g: GameListItem) {
+    const live = g.status === 'running' || g.status === 'paused';
+    const msg = `Delete ${g.code} “${g.name}” for good?${live ? '\n\nThis game is IN PLAY. Everyone in it will lose it.' : ''}\n\nIts players, chat and history are removed and cannot be recovered.`;
+    if (window.confirm(msg)) void manage({ op: 'delete', code: g.code });
+  }
 
   async function create(e: React.FormEvent) {
     e.preventDefault();
@@ -118,14 +134,27 @@ export default function Admin() {
           <h2 className="font-display mb-2 text-xl text-gold">Games</h2>
           <ul className="flex flex-col gap-1">
             {games.map((g) => (
-              <li key={g.code} className="flex justify-between">
-                <a className="underline" href={`/g/${g.code}`}>
+              <li key={g.code} className="flex items-center justify-between gap-2">
+                <a className="flex-1 truncate underline" href={`/g/${g.code}`}>
                   {g.code} · {g.name}
                 </a>
                 <span className="text-muted">{g.status}</span>
+                <button type="button" className="btn btn-ghost px-2 py-0.5 text-xs" onClick={() => remove(g)} aria-label={`Delete ${g.code}`}>
+                  Delete
+                </button>
               </li>
             ))}
           </ul>
+          <button
+            type="button"
+            className="btn btn-ghost mt-3 w-full text-xs"
+            onClick={() => {
+              if (window.confirm('Delete every finished or never-started game untouched for 7 days? Games in play are kept.')) void manage({ op: 'purge', days: 7 });
+            }}
+          >
+            Clean up: delete old finished and unstarted games (7+ days)
+          </button>
+          {note ? <p className="mt-2 text-muted">{note}</p> : null}
         </section>
       ) : null}
     </main>

@@ -102,6 +102,8 @@ export function project(
       stepIndex: s.stepIndex,
       steps,
       paused: s.status === 'paused',
+      pauseReason: s.status === 'paused' ? (s.pauseReason ?? 'host') : null,
+      rematchCode: s.rematch?.code ?? null,
       openedAt: s.stepOpenedAt,
       closesAt: s.stepClosesAt,
       rehearsal: s.config.rehearsal.enabled,

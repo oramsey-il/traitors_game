@@ -2,7 +2,7 @@
 
 A mobile-first web app for playing a *Traitors*-style social deduction game with friends, over one evening or several days. The full product spec is in [docs/TRAITORS_SPEC.md](docs/TRAITORS_SPEC.md).
 
-**Status (23 Dec 2026):** M0–M3 are built. A complete game is playable on phones: lobby, roles, five missions drawn at random, chat with reactions/replies/mentions/typing, round table with tie revote, nights, recruitment, the endgame, finale and replay, plus a table screen, sounds, host clock speed-up, PWA install and web push. M3 adds room buzzes, an in-person challenge, the live plan editor, cover mode and the Diary. There are no coins: winning a mission earns a secret shield, and game-checked secret missions earn clues (see "Shields and secret missions"). M4 is not started (see "Not built yet").
+**Status (23 Dec 2026):** M0–M4 are built. A complete game is playable on phones: lobby, roles, five missions drawn at random, chat with reactions/replies/mentions/typing, round table with tie revote, nights, recruitment, the endgame, finale and replay, plus a table screen, sounds, host clock speed-up, PWA install and web push. M3 adds room buzzes, an in-person challenge, the live plan editor, cover mode and the Diary. There are no coins: winning a mission earns a secret shield, and game-checked secret missions earn clues (see "Shields and secret missions"). M4 hardens it for the real game: restart recovery, backups, rematch, admin clean-up, request limits, device sign-out and a 20-player soak test (see "Running the real game").
 
 ## Missions
 
@@ -63,6 +63,8 @@ pnpm lint
 pnpm sim 300             # 300 random bot games through the engine; fails on any invariant or leak
 pnpm build && PLATFORM_KEY=k DEV_TOOLS=1 pnpm start   # then, in another shell:
 npx tsx scripts/http-bots.ts http://localhost:3000 4 k   # 9 HTTP clients play a 4-day game end to end
+npx tsx scripts/http-bots.ts http://localhost:3000 1 k 20   # soak: 20 players, every phone streaming, reports request times
+npx tsx scripts/restart-test.ts                             # own server: kill mid-night, restart, outage pause, rematch, devices, admin
 npx tsx scripts/ui-smoke.ts http://localhost:3000 k ./shots   # drives the real UI in Chromium, screenshots each step
 npx tsx scripts/mission-shots.ts http://localhost:3000 k ./shots   # each remote mission + table screen + chat
 npx tsx scripts/m3-shots.ts http://localhost:3000 k ./shots        # challenge, secret mission, shield result, buzz, plan editor, Diary, cover mode
@@ -77,7 +79,23 @@ One web service plus the Postgres plugin, **one replica** (the event bus and tic
 3. Set `PLATFORM_KEY` to a long random string. `DEV_TOOLS=1` turns on `/dev` (bots, force advance, time warp, Become), which then also asks for the platform key. Use it for testing, then **remove it before the real game**: time warp moves the clock for every game on the server, and Become shows any player's role.
 4. Optional, for notifications: run `npx web-push generate-vapid-keys` once and set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (`mailto:` you). Players turn notifications on under Rules → This phone. On iPhone they must add the game to the Home Screen first.
 5. Migrations run automatically at boot. To run them by hand: `pnpm db:migrate`.
-6. Before NYE, turn on Railway Postgres backups and take a `pg_dump` the night before.
+6. Backups: see "Running the real game" below.
+
+## Running the real game
+
+- **Remove `DEV_TOOLS`** on Railway before the dress rehearsal.
+- **Backups.** In Railway, open the Postgres service → *Variables* and copy `DATABASE_PUBLIC_URL`. Then, on your PC in this folder:
+  ```sh
+  DATABASE_URL="<that url>" npx tsx scripts/backup.ts backup        # writes backups/traitors-<time>.json.gz
+  ```
+  Do it before the game starts and each evening. The file holds every role and vote, so don't open it while you play. To restore into an **empty** database (for example a new Railway Postgres): `DATABASE_URL="<new url>" npx tsx scripts/backup.ts restore <file>`. Restore refuses a database that already has games. Railway may also offer its own volume backups depending on your plan; this script works whatever the plan.
+- **Redeploys and crashes.** Game state lives in Postgres, so a restart loses nothing and everyone's phone reconnects and catches up. During a Railway redeploy the old and new copies overlap; the new one waits for the old to hand over the timer worker. If the server was down past a deadline (more than 2 minutes), the game **pauses itself** rather than racing through steps nobody could play. Everyone sees "Paused after a restart"; press 👑 → **Resume** when people are back, and the missed step gets a fresh minute.
+- **Health:** `/healthz` reports the database and how many seconds ago the timer worker last ran (`tickAgeSeconds`; more than a few seconds means it has stopped).
+- **Logs** are one JSON object per line in production (`level`, `msg`, `gameId`, …), searchable in Railway's log view. They never contain roles, votes or picks.
+- **Rematch:** on the final screen the host taps **Start a rematch**. Everyone who played is already in the new lobby with the same name and PIN; the others tap **Join the rematch**.
+- **Clean-up:** `/admin` lists games with **Delete** (asks first; warns if the game is in play) and **Clean up**, which deletes finished or never-started games untouched for 7 days.
+- **PIN reset** (host panel) now also signs that player out on every device. Players can see where they are signed in, and sign out other devices, under Rules → This phone.
+- **Request limits** allow a whole party on one Wi-Fi: 60 joins and 40 logins a minute per address, 40 game actions per 10 seconds per player, 5 chat messages per 10 seconds, and 10 wrong platform keys per 10 minutes per address.
 
 ## How it is built
 
@@ -116,6 +134,7 @@ apps/web          Next.js 16: thin API routes, mobile UI
 - **Plan edits** check viability with the public traitor count only (the host stays role-blind), so the server may refuse an edit that would leave too few players.
 - **Old saved games:** games created before shields and secret missions existed get both, from their next mission on (missions are only planned at the start, so such a game deals none). One game failing a tick no longer stops other games' timers.
 
-## Not built yet (M4)
+## Not built (M4 leftovers, not needed for NYE)
 
-M4: rematch, admin delete and data purge, rate-limit hardening beyond the basics, Sentry, soak and restart tests.
+- **Saved settings templates.** The lobby presets cover the formats; a rematch reuses the last game's settings.
+- **Sentry.** Errors go to Railway's logs as structured JSON instead. Adding Sentry needs a Sentry account and DSN.

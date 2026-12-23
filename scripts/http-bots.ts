@@ -2,19 +2,21 @@
  * Plays a full game against a running server over HTTP, as 9 separate players
  * with their own session cookies. Checks secrecy from the outside as it goes.
  *
- * Usage: tsx scripts/http-bots.ts [baseUrl=http://localhost:3000] [days=1] [platformKey]
+ * Usage: tsx scripts/http-bots.ts [baseUrl=http://localhost:3000] [days=1] [platformKey] [players=9]
  */
 import type { ViewerState } from '../packages/shared/src';
 
 const base = process.argv[2] ?? 'http://localhost:3000';
 const days = Number(process.argv[3] ?? 1);
 const key = process.argv[4] ?? process.env.PLATFORM_KEY ?? '';
-const N = 9;
+const N = Number(process.argv[5] ?? 9);
+const timings: number[] = [];
 
 class Client {
   cookie = '';
   constructor(public name: string) {}
   async req(path: string, body?: unknown, extraHeaders: Record<string, string> = {}) {
+    const t = performance.now();
     const res = await fetch(base + path, {
       method: body === undefined ? 'GET' : 'POST',
       headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), cookie: this.cookie, ...extraHeaders },
@@ -23,6 +25,7 @@ class Client {
     const set = res.headers.getSetCookie?.() ?? [];
     for (const c of set) this.cookie = c.split(';')[0]!;
     const data = await res.json().catch(() => ({}));
+    timings.push(performance.now() - t);
     return { status: res.status, data: data as any };
   }
 }
@@ -85,13 +88,34 @@ void (async () => {
   }
 })();
 
+// Every other phone keeps a stream open too, as at a real game.
+const streams = { open: 0, events: 0 };
+for (const c of players) {
+  if (c === players[2]) continue;
+  void fetch(`${base}/api/games/${code}/stream?since=0`, { headers: { cookie: c.cookie } }).then(async (res) => {
+    streams.open++;
+    const reader = res.body!.getReader();
+    for (;;) {
+      const { value, done } = await reader.read().catch(() => ({ value: undefined, done: true }));
+      if (done) break;
+      streams.events += (new TextDecoder().decode(value).match(/\ndata: /g) ?? []).length;
+    }
+  }, () => undefined);
+}
+
 let rounds = 0;
 const t0 = Date.now();
-while (Date.now() - t0 < 10 * 60_000) {
+const limitMs = Math.max(10, Math.ceil((25 * N) / 9)) * 60_000;
+let lastLog = 0;
+while (Date.now() - t0 < limitMs) {
   rounds++;
   const states = await Promise.all(players.map(async (c) => ({ c, s: (await c.req(`/api/games/${code}/state`)).data as ViewerState })));
   const hs = states[0]!.s;
   if (hs.game.status === 'finished') break;
+  if (Date.now() - lastLog > 60_000) {
+    lastLog = Date.now();
+    console.log(`  ${Math.round((Date.now() - t0) / 1000)}s: step ${hs.game.stepIndex}/${hs.game.steps.length} ${hs.step?.kind ?? ''}, ${hs.game.aliveCount} alive`);
+  }
 
   // External secrecy checks on every snapshot
   const keys = (o: object) => Object.keys(o).sort().join();
@@ -157,7 +181,7 @@ while (Date.now() - t0 < 10 * 60_000) {
 }
 
 st = (await host.req(`/api/games/${code}/state`)).data as ViewerState;
-if (st.game.status !== 'finished') fail(`not finished after ${rounds} rounds (at ${st.step?.kind})`);
+if (st.game.status !== 'finished') fail(`not finished after ${rounds} rounds (step ${st.game.stepIndex}/${st.game.steps.length} ${st.step?.kind} ${st.step && 'phase' in st.step ? st.step.phase : ''}, ${st.game.aliveCount} alive)`);
 const replay = await host.req(`/api/games/${code}/replay`);
 if (replay.status !== 200) fail('replay unavailable');
 for (const bad of ['VOTE_CAST', 'MURDER_RESOLVED', 'ENDGAME_VOTE_CAST', 'RECRUIT_RESPONDED']) if (sseTypes.has(bad)) fail(`SSE delivered ${bad} to a player`);
@@ -169,4 +193,8 @@ console.log(
 console.log(
   `OK: ${st.outcome!.winner} win (${st.outcome!.reason}) after ${rounds} rounds; commitment verified: ${st.outcome!.commitment?.verified}; SSE events seen by one player: ${sseEvents}; replay events: ${replay.data.events.length}`,
 );
+const sorted = [...timings].sort((x, y) => x - y);
+const pct = (q: number) => Math.round(sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))]!);
+console.log(`${N} players, ${streams.open + 1} live streams (${streams.events} events to the others); ${sorted.length} requests: p50 ${pct(0.5)} ms, p95 ${pct(0.95)} ms, max ${pct(1)} ms`);
+if (pct(0.95) > 1500) fail('requests too slow (p95 over 1.5 s)');
 process.exit(0);

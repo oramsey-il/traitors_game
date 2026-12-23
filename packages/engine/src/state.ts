@@ -149,6 +149,10 @@ export interface GameState {
   stepOpenedAt: string | null;
   stepClosesAt: string | null;
   pausedAt: string | null;
+  /** Why the game is paused: by the host, or automatically after a server outage. */
+  pauseReason?: 'host' | 'outage' | null;
+  /** The follow-on game the host created after this one finished. */
+  rematch?: { code: string } | null;
   acks: Record<string, string[]>;
   roundtable: RoundtableState | null;
   night: NightState | null;

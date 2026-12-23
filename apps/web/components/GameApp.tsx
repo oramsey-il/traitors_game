@@ -117,6 +117,13 @@ export function GameApp({ code }: { code: string }) {
       </header>
 
       <main className="flex-1 px-4 pb-28 pt-4">
+        {tab === 'game' && s.game.pauseReason === 'outage' ? (
+          <Card className="mb-3 border-gold/60">
+            <Title sub={s.me.isHost ? 'The server was down past a deadline, so the game paused itself. Nothing was lost. Press 👑 → Resume when everyone is back; the missed step gets a fresh minute.' : 'The server was down past a deadline, so the game paused itself. Nothing was lost. The host will resume it.'}>
+              ⏸ Paused after a restart
+            </Title>
+          </Card>
+        ) : null}
         {tab === 'game' && !lobby ? activeMissions.map((m) => <SecretMissionCard key={m.id} m={m} />) : null}
         {tab === 'game' ? lobby ? <Lobby s={s} g={g} /> : <StepCard s={s} g={g} openChannel={(id) => { setChannel(id); setTab('chat'); }} openDiary={() => setTab('diary')} /> : null}
         {tab === 'chat' ? (

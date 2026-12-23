@@ -8,3 +8,7 @@ coverage
 test-results
 playwright-report
 shots/
+
+# Database backups hold every role and vote
+backups/
+*.json.gz

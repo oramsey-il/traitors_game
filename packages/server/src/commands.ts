@@ -3,7 +3,7 @@
  * engine.decide → persist state + events → publish. One of only two modules
  * allowed to import the secrets module.
  */
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import {
   type Command,
   type GameState,
@@ -15,7 +15,7 @@ import {
   nextWakeAt,
   stepLabel,
 } from '@traitors/engine';
-import { type Tx, games, getDb, getMessage, insertEvents, insertMessage, insertPlayer, setPlayerActive, setReaction, gameById } from '@traitors/db';
+import { type Tx, games, getDb, getMessage, insertEvents, insertMessage, insertPlayer, players, setPlayerActive, setReaction, gameById } from '@traitors/db';
 import { insertState, loadState, loadStateLocked, saveState } from '@traitors/db/secrets';
 import type { Audience, Avatar, ChatReplyRef, EngineEvent, StoredEvent } from '@traitors/shared';
 import { bus } from './bus';
@@ -142,7 +142,8 @@ export async function runCommand(gameId: string, cmd: Command, before?: (tx: Tx,
 
 export async function createGame(input: {
   config: unknown;
-  host: { name: string; pin: string; avatar: Avatar };
+  /** A plain PIN, or (for a rematch) the stored hash carried over. */
+  host: { name: string; pin?: string; pinHash?: string; avatar: Avatar };
 }): Promise<ServiceResult<{ gameId: string; code: string; hostPlayerId: string }>> {
   const db = await getDb();
   const gameId = uuidv7();
@@ -160,7 +161,7 @@ export async function createGame(input: {
   } catch (e) {
     return { ok: false, error: `Invalid settings: ${e instanceof Error ? e.message.slice(0, 300) : 'unknown'}`, status: 400 };
   }
-  const pinHash = await hashPin(input.host.pin);
+  const pinHash = input.host.pinHash ?? (await hashPin(input.host.pin ?? ''));
   await db.transaction(async (tx) => {
     await tx.insert(games).values({ id: gameId, code, name: state.name, status: 'lobby', seq: 1, createdAt: now, updatedAt: now });
     await insertState(tx, gameId, state);
@@ -182,10 +183,10 @@ export async function createGame(input: {
 
 export async function joinGame(
   gameId: string,
-  input: { name: string; pin: string; avatar: Avatar; isBot?: boolean },
+  input: { name: string; pin?: string; pinHash?: string; avatar: Avatar; isBot?: boolean },
 ): Promise<ServiceResult<{ playerId: string }>> {
   const playerId = uuidv7();
-  const pinHash = await hashPin(input.pin);
+  const pinHash = input.pinHash ?? (await hashPin(input.pin ?? ''));
   const res = await runCommand(gameId, { type: 'JoinGame', playerId, name: input.name, avatar: input.avatar, isBot: input.isBot }, async (tx) => {
     await insertPlayer(tx, {
       id: playerId,
@@ -334,4 +335,60 @@ export async function runBotTurn(gameId: string, rngSeed = Math.random()) {
 
 export async function gameExists(gameId: string) {
   return !!(await gameById(await getDb(), gameId));
+}
+
+// ---------------------------------------------------------------------------
+// Rematch (M4): same settings, same people, same PINs, one tap.
+// ---------------------------------------------------------------------------
+
+/**
+ * The host of a finished game starts a rematch: a new game in its lobby with the
+ * same settings, the host and every player who took part already approved, each
+ * keeping their name, avatar and PIN. Idempotent: a second call returns the same code.
+ */
+export async function createRematch(oldGameId: string, actorId: string): Promise<ServiceResult<{ code: string }>> {
+  const db = await getDb();
+  const old = await loadState(db, oldGameId);
+  if (!old) return { ok: false, error: 'Game not found', status: 404 };
+  const actor = old.players.find((p) => p.id === actorId);
+  if (!actor?.isHost) return { ok: false, error: 'Only the host can do that.', status: 403 };
+  if (old.status !== 'finished') return { ok: false, error: 'The game is not over yet.', status: 400 };
+  if (old.rematch) return { ok: true, code: old.rematch.code };
+
+  const rows = await db.select().from(players).where(eq(players.gameId, oldGameId));
+  const hashOf = new Map(rows.map((r) => [r.id, r.pinHash]));
+  const took = old.players.filter((p) => p.status !== 'pending' && p.status !== 'removed' && hashOf.has(p.id));
+  const host = took.find((p) => p.isHost)!;
+  const created = await createGame({ config: old.config, host: { name: host.name, avatar: host.avatar, pinHash: hashOf.get(host.id)! } });
+  if (!created.ok) return created;
+  let bots = false;
+  for (const p of took) {
+    if (p.isHost) continue;
+    const j = await joinGame(created.gameId, { name: p.name, avatar: p.avatar, pinHash: hashOf.get(p.id)!, isBot: p.isBot });
+    if (!j.ok) continue;
+    await runCommand(created.gameId, { type: 'ApprovePlayer', actorId: created.hostPlayerId, playerId: j.playerId });
+    bots ||= p.isBot;
+  }
+  if (bots) await db.update(games).set({ hasBots: true }).where(eq(games.id, created.gameId));
+  const linked = await runCommand(oldGameId, { type: 'LinkRematch', code: created.code });
+  if (!linked.ok) return linked;
+  // Two hosts racing: keep whichever rematch was linked first.
+  const after = await loadState(db, oldGameId);
+  return { ok: true, code: after?.rematch?.code ?? created.code };
+}
+
+/** A player of the old game moves to the rematch: same name there, new session. */
+export async function joinRematch(oldGameId: string, playerId: string): Promise<ServiceResult<{ code: string; playerId: string }>> {
+  const db = await getDb();
+  const old = await loadState(db, oldGameId);
+  const me = old?.players.find((p) => p.id === playerId);
+  if (!old?.rematch || !me) return { ok: false, error: 'There is no rematch yet.', status: 404 };
+  const [game] = await db.select().from(games).where(eq(games.code, old.rematch.code));
+  if (!game) return { ok: false, error: 'The rematch is gone.', status: 404 };
+  const [row] = await db
+    .select()
+    .from(players)
+    .where(and(eq(players.gameId, game.id), eq(players.nameLower, me.name.toLowerCase()), eq(players.active, true)));
+  if (!row) return { ok: false, error: 'You are not in the rematch. Join it with its code.', status: 404 };
+  return { ok: true, code: game.code, playerId: row.id };
 }

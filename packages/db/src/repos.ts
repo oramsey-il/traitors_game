@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, isNotNull, lte, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, lt, lte, ne, sql } from 'drizzle-orm';
 import type { Audience, StoredEvent } from '@traitors/shared';
 import type { DbOrTx } from './client';
 import { events, games, messageReactions, messages, players, pushSubscriptions, sessions } from './schema';
@@ -21,6 +21,21 @@ export async function gameById(db: DbOrTx, id: string): Promise<GameRow | null> 
 
 export async function listGames(db: DbOrTx): Promise<GameRow[]> {
   return db.select().from(games).orderBy(desc(games.createdAt)).limit(200);
+}
+
+/** Delete a game and, by cascade, its state, players, sessions, events, chat and push subscriptions. */
+export async function deleteGameByCode(db: DbOrTx, code: string): Promise<boolean> {
+  const rows = await db.delete(games).where(eq(games.code, code.toUpperCase())).returning({ id: games.id });
+  return rows.length > 0;
+}
+
+/** Delete every game not in play (lobby or finished) untouched since `before`. Returns the codes removed. */
+export async function purgeGames(db: DbOrTx, before: Date): Promise<string[]> {
+  const rows = await db
+    .delete(games)
+    .where(and(inArray(games.status, ['lobby', 'finished']), lt(games.updatedAt, before)))
+    .returning({ code: games.code });
+  return rows.map((r) => r.code);
 }
 
 export async function dueGames(db: DbOrTx, now: Date): Promise<Array<{ id: string }>> {
@@ -78,6 +93,18 @@ export async function setPin(db: DbOrTx, id: string, pinHash: string) {
 
 export async function insertSession(db: DbOrTx, row: typeof sessions.$inferInsert) {
   await db.insert(sessions).values(row);
+}
+
+/** A player's signed-in devices, newest first. */
+export async function sessionsForPlayer(db: DbOrTx, playerId: string) {
+  return db.select().from(sessions).where(eq(sessions.playerId, playerId)).orderBy(desc(sessions.lastSeen));
+}
+
+/** Sign a player out everywhere, or everywhere except the device holding `keepTokenHash`. */
+export async function deletePlayerSessions(db: DbOrTx, playerId: string, keepTokenHash?: string): Promise<number> {
+  const where = keepTokenHash ? and(eq(sessions.playerId, playerId), ne(sessions.tokenHash, keepTokenHash)) : eq(sessions.playerId, playerId);
+  const rows = await db.delete(sessions).where(where).returning({ id: sessions.id });
+  return rows.length;
 }
 
 export async function sessionByTokenHash(db: DbOrTx, tokenHash: string) {

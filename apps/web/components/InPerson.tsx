@@ -67,7 +67,7 @@ export function BuzzOverlay({ s, offset }: { s: ViewerState; offset: number }) {
   const b = s.game.buzz;
   const [seen, setSeen] = useLocal<string | null>(`traitors:buzz:${s.game.code}`, null);
   const now = useNow(offset);
-  const fresh = !!b && now > 0 && b.id !== seen && now - new Date(b.at).getTime() < 120_000;
+  const fresh = !!b && s.game.status !== 'finished' && now > 0 && b.id !== seen && now - new Date(b.at).getTime() < 120_000;
   useEffect(() => {
     if (fresh) buzz([200, 80, 200]);
   }, [fresh]);

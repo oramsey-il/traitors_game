@@ -92,6 +92,7 @@ export const EVENT_TYPES = {
   MINIGAME_RESULT: 'public',
   SYNC_BUZZ: 'public',
   GAME_PAUSED: 'public',
+  REMATCH_CREATED: 'public',
   GAME_RESUMED: 'public',
   GAME_FINISHED: 'public',
 } as const satisfies Record<string, Audience['kind'] | 'any'>;
@@ -304,6 +305,9 @@ export interface ViewerState {
     stepIndex: number;
     steps: PublicStepSummary[];
     paused: boolean;
+    pauseReason: 'host' | 'outage' | null;
+    /** Code of the rematch, once the host has started one. */
+    rematchCode: string | null;
     openedAt: string | null;
     closesAt: string | null;
     rehearsal: boolean;

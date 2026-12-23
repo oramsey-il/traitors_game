@@ -5,6 +5,13 @@ export interface Clock {
 
 const g = globalThis as unknown as { __traitorsClockOffset?: number };
 
+// Restart tests start a server "an hour later" with CLOCK_OFFSET_MS. Never in production
+// unless dev tools are on.
+if (g.__traitorsClockOffset === undefined && (process.env.NODE_ENV !== 'production' || process.env.DEV_TOOLS === '1')) {
+  const start = Number(process.env.CLOCK_OFFSET_MS);
+  if (Number.isFinite(start) && start > 0) g.__traitorsClockOffset = start;
+}
+
 export const clock: Clock = {
   now: () => new Date(Date.now() + (g.__traitorsClockOffset ?? 0)),
 };

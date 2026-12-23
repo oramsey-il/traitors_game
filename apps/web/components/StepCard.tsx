@@ -1,8 +1,9 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import type { EndgameView, MorningView, PublicPlayer, RoundtableView, ViewerState } from '@traitors/shared';
-import { type GameHook, buzz, formatClock, formatRemaining, useNow } from '@/lib/client';
+import { type GameHook, api, buzz, formatClock, formatRemaining, useNow } from '@/lib/client';
 import { RoleCard } from './RoleCard';
 import { RulesText } from './Rules';
 import { Avatar, Card, PlayerPicker, RoleBadge, Title, toast } from './ui';
@@ -408,9 +409,36 @@ function Finale({ s }: { s: ViewerState }) {
           </p>
         ) : null}
       </Card>
+      <Rematch s={s} />
       <a href={`/g/${s.game.code}/replay`} className="btn btn-ghost text-center">
         See the full story (replay)
       </a>
     </div>
+  );
+}
+
+/** Rematch: the host makes it, everyone else follows with one tap (same names and PINs). */
+function Rematch({ s }: { s: ViewerState }) {
+  const [busy, setBusy] = useState(false);
+  const router = useRouter();
+  const code = s.game.rematchCode;
+  const isHost = !!s.me?.isHost;
+  if (!code && !isHost) return <p className="text-center text-sm text-muted">If the host starts a rematch, a button to join it appears here.</p>;
+  const go = async (op: 'create' | 'join') => {
+    setBusy(true);
+    const r = await api<{ code: string }>(`/api/games/${s.game.code}/rematch`, { op });
+    setBusy(false);
+    if (!r.ok) return toast(r.error);
+    router.push(`/g/${r.data.code}`);
+  };
+  return (
+    <Card className="border-gold/60">
+      <Title sub={code ? 'Same settings and the same people. You keep your name and PIN; roles are dealt fresh.' : 'A new game with the same settings. Everyone who played is already in, with the same names and PINs.'}>
+        {code ? 'Rematch ready' : 'Play again?'}
+      </Title>
+      <button className="btn btn-gold w-full" disabled={busy} onClick={() => go(code ? 'join' : 'create')}>
+        {busy ? '…' : code ? `Join the rematch (${code}) →` : 'Start a rematch'}
+      </button>
+    </Card>
   );
 }

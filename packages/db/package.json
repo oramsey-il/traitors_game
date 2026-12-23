@@ -6,7 +6,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./secrets": "./src/secrets.ts",
-    "./host-repo": "./src/host-repo.ts"
+    "./host-repo": "./src/host-repo.ts",
+    "./backup": "./src/backup.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",

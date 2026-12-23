@@ -122,6 +122,8 @@ export function DeviceSettings({ code }: { code: string }) {
           ) : null}
         </div>
 
+        <Devices code={code} />
+
         {!standalone ? (
           <details className="rounded-lg bg-black/20 p-2">
             <summary className="cursor-pointer">Add to your Home Screen</summary>
@@ -139,5 +141,58 @@ export function DeviceSettings({ code }: { code: string }) {
         ) : null}
       </div>
     </Card>
+  );
+}
+
+interface DeviceRow {
+  current: boolean;
+  device: string;
+  lastSeen: string;
+}
+
+/** Where this player is signed in, with a way to sign the others out (lost phone, borrowed phone). */
+function Devices({ code }: { code: string }) {
+  const [rows, setRows] = useState<DeviceRow[] | null>(null);
+  const load = async () => {
+    const r = await api<{ devices: DeviceRow[] }>(`/api/games/${code}/devices`, undefined, 'GET');
+    if (r.ok) setRows(r.data.devices);
+  };
+  return (
+    <details
+      className="rounded-lg bg-black/20 p-2"
+      onToggle={(e) => {
+        if ((e.target as HTMLDetailsElement).open) void load();
+      }}
+    >
+      <summary className="cursor-pointer">Where you are signed in</summary>
+      {rows === null ? (
+        <p className="mt-2 text-muted">Loading…</p>
+      ) : (
+        <div className="mt-2 flex flex-col gap-2">
+          <ul className="flex flex-col gap-1 text-muted">
+            {rows.map((d, i) => (
+              <li key={i}>
+                {d.device}
+                {d.current ? ' (this phone)' : ''} · last seen {new Date(d.lastSeen).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}
+              </li>
+            ))}
+          </ul>
+          {rows.some((d) => !d.current) ? (
+            <button
+              className="btn btn-ghost text-sm"
+              onClick={async () => {
+                const r = await api<{ signedOut: number }>(`/api/games/${code}/devices`, {});
+                if (!r.ok) return toast(r.error);
+                toast(`Signed out ${r.data.signedOut} other device${r.data.signedOut === 1 ? '' : 's'}`);
+                void load();
+              }}
+            >
+              Sign out everywhere else
+            </button>
+          ) : null}
+          <p className="text-xs text-muted">If someone else may know your PIN, ask the host to reset it: that signs out every device.</p>
+        </div>
+      )}
+    </details>
   );
 }

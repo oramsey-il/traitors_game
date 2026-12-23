@@ -36,7 +36,11 @@ export type Command =
   | { type: 'JoinGame'; playerId: string; name: string; avatar: Avatar; isBot?: boolean }
   | (PlayerAction & { actorId: string })
   | (Exclude<HostAction, { type: 'ResetPin' }> & { actorId: string })
-  | { type: 'Tick' };
+  | { type: 'Tick' }
+  /** Sent once when the server starts: pause a game whose deadlines passed while it was down. */
+  | { type: 'RecoverAfterOutage'; thresholdMs: number }
+  /** System: the host's rematch was created; point everyone at it. */
+  | { type: 'LinkRematch'; code: string };
 
 export interface Ctx {
   now: Date;
@@ -177,6 +181,14 @@ function handle(s: GameState, cmd: Command, ctx: Ctx, out: EngineEvent[]) {
       return joinGame(s, cmd, ctx, em);
     case 'Tick':
       return tick(s, ctx, em);
+    case 'RecoverAfterOutage':
+      return recoverAfterOutage(s, cmd.thresholdMs, ctx, em);
+    case 'LinkRematch':
+      if (s.status !== 'finished') fail('The game is not over yet.');
+      if (s.rematch) return;
+      s.rematch = { code: cmd.code };
+      em.pub('REMATCH_CREATED', { code: cmd.code });
+      return;
     default:
       break;
   }
@@ -260,6 +272,7 @@ function handle(s: GameState, cmd: Command, ctx: Ctx, out: EngineEvent[]) {
       if (s.status !== 'running') fail('The game is not running.');
       s.status = 'paused';
       s.pausedAt = ctx.now.toISOString();
+      s.pauseReason = 'host';
       em.pub('GAME_PAUSED', {});
       return;
     }
@@ -270,6 +283,7 @@ function handle(s: GameState, cmd: Command, ctx: Ctx, out: EngineEvent[]) {
       shiftTimers(s, delta);
       s.status = 'running';
       s.pausedAt = null;
+      s.pauseReason = null;
       em.pub('GAME_RESUMED', { closesAt: s.stepClosesAt });
       return;
     }
@@ -1476,6 +1490,24 @@ function tick(s: GameState, ctx: Ctx, em: Emitter) {
 }
 
 /** The next instant at which a Tick could change anything (server-side scheduling only). */
+/**
+ * After the server was down past a deadline, closing every overdue step in a row would
+ * race through nights and votes nobody could take part in. Pause instead, as if the
+ * pause began a minute before the first missed deadline: when the host resumes, every
+ * timer shifts so that the overdue moment is a minute away again.
+ */
+function recoverAfterOutage(s: GameState, thresholdMs: number, ctx: Ctx, em: Emitter) {
+  if (s.status !== 'running') return;
+  const w = nextWakeAt(s);
+  if (!w) return;
+  const due = new Date(w).getTime();
+  if (ctx.now.getTime() - due < thresholdMs) return;
+  s.status = 'paused';
+  s.pausedAt = new Date(due - 60_000).toISOString();
+  s.pauseReason = 'outage';
+  em.pub('GAME_PAUSED', { reason: 'outage' });
+}
+
 export function nextWakeAt(s: GameState): string | null {
   if (s.status !== 'running') return null;
   const times: number[] = [];

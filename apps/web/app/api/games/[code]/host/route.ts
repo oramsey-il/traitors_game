@@ -8,6 +8,7 @@ import { HostActionSchema } from '@traitors/shared';
 import { getDb } from '@traitors/db';
 import { isHostPlayer, playerExists } from '@traitors/db/host-repo';
 import { checkOrigin, currentPlayer, err, json, parseBody } from '@/lib/http';
+import { LIMITS, overLimit } from '@/lib/ratelimit';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,6 +17,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ code: string }
   const { code } = await ctx.params;
   const me = await currentPlayer(code);
   if (!me) return err('Not signed in', 401);
+  if (overLimit(`act:${me.playerId}`, LIMITS.action.max, LIMITS.action.windowMs)) return err('Slow down a little.', 429);
   const body = await parseBody(req, HostActionSchema);
   if (!body.ok) return body.res;
   const action = body.data;

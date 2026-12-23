@@ -7,3 +7,4 @@ export * from './tick';
 export * from './views';
 export * from './dev';
 export * from './push';
+export * from './log';

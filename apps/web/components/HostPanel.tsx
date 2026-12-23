@@ -189,7 +189,7 @@ export function HostPanel({ s, g, open, onClose }: { s: ViewerState; g: GameHook
                 className="mt-2 flex gap-2"
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  await run({ type: 'ResetPin', playerId: pinFor, pin }, 'PIN reset');
+                  await run({ type: 'ResetPin', playerId: pinFor, pin }, 'PIN reset. They are signed out everywhere and log in with the new PIN.');
                   setPinFor(null);
                   setPin('');
                 }}

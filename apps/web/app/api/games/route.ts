@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { createGame, createSession } from '@traitors/server';
 import { AvatarSchema, NameSchema, PinSchema } from '@traitors/shared';
 import { checkOrigin, err, json, parseBody, platformKeyOk, setSessionCookie } from '@/lib/http';
+import { LIMITS, clientIp, overLimit } from '@/lib/ratelimit';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,6 +14,7 @@ const CreateSchema = z.object({
 /** Create a game (platform owner only: x-platform-key). The creator becomes the host and is signed in. */
 export async function POST(req: Request) {
   if (!checkOrigin(req)) return err('Bad origin', 403);
+  if (overLimit(`create:${clientIp(req)}`, LIMITS.create.max, LIMITS.create.windowMs)) return err('Too many games at once, wait a minute.', 429);
   if (!platformKeyOk(req)) return err('Wrong platform key', 401);
   const body = await parseBody(req, CreateSchema);
   if (!body.ok) return body.res;

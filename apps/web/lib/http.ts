@@ -1,4 +1,6 @@
 import 'server-only';
+import { timingSafeEqual } from 'node:crypto';
+import { LIMITS, atLimit, clientIp, overLimit } from './ratelimit';
 import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
 import type { z } from 'zod';
@@ -72,8 +74,15 @@ export async function setSessionCookie(res: NextResponse, code: string, token: s
   return res;
 }
 
+/** Platform key check, constant-time, with wrong guesses limited per address. */
 export function platformKeyOk(req: Request): boolean {
   const key = process.env.PLATFORM_KEY;
   if (!key) return process.env.NODE_ENV !== 'production'; // dev convenience; production requires a key
-  return req.headers.get('x-platform-key') === key;
+  const ip = clientIp(req);
+  if (atLimit(`badkey:${ip}`, LIMITS.badKey.max, LIMITS.badKey.windowMs)) return false;
+  const given = Buffer.from(req.headers.get('x-platform-key') ?? '');
+  const want = Buffer.from(key);
+  const ok = given.length === want.length && timingSafeEqual(given, want);
+  if (!ok) overLimit(`badkey:${ip}`, LIMITS.badKey.max, LIMITS.badKey.windowMs);
+  return ok;
 }

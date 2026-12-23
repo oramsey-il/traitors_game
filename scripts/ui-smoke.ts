@@ -120,7 +120,14 @@ for (let i = 0; i < 80; i++) {
 }
 await page.waitForTimeout(1200);
 await shot('finale');
+await page.getByRole('button', { name: 'Start a rematch' }).scrollIntoViewIfNeeded();
+await shot('finale-rematch');
 await page.goto(`${base}/g/${code}/replay`);
 await shot('replay');
+await page.goto(`${base}/g/${code}`);
+await page.getByRole('button', { name: 'Start a rematch' }).click();
+await page.waitForURL((u) => !u.pathname.endsWith(code), { timeout: 15_000 });
+await page.waitForSelector('text=Lobby', { timeout: 15_000 }).catch(() => undefined);
+await shot('rematch-lobby');
 await browser.close();
 console.log(errors.length ? `ERRORS:\n${errors.join('\n')}` : 'no console errors', `\nscreenshots: ${n}, game ${code}`);

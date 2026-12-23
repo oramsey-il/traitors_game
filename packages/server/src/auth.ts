@@ -1,4 +1,4 @@
-import { getDb, insertSession, playerByName, recordPinFailure, sessionByTokenHash, setPin, touchSession, deleteSession, playerById } from '@traitors/db';
+import { deletePlayerSessions, getDb, insertSession, playerByName, recordPinFailure, sessionByTokenHash, sessionsForPlayer, setPin, touchSession, deleteSession, playerById } from '@traitors/db';
 import { timingSafeEqual } from 'node:crypto';
 import { setTableTokenHash } from '@traitors/db/host-repo';
 import { clock } from './clock';
@@ -55,7 +55,28 @@ export async function resetPin(gameId: string, playerId: string, pin: string) {
   const p = await playerById(db, playerId);
   if (!p || p.gameId !== gameId) return false;
   await setPin(db, playerId, await hashPin(pin));
+  // Whoever was signed in as this player (perhaps someone else) is signed out.
+  await deletePlayerSessions(db, playerId);
   return true;
+}
+
+/** This player's devices, for "signed in on N devices"; `current` marks the asking one. */
+export async function listDevices(playerId: string, token: string | undefined) {
+  const rows = await sessionsForPlayer(await getDb(), playerId);
+  const mine = token ? sha256(token) : null;
+  return rows.map((r) => ({ current: r.tokenHash === mine, device: describeAgent(r.userAgent), lastSeen: r.lastSeen.toISOString() }));
+}
+
+/** Sign out every other device of this player. */
+export async function signOutOthers(playerId: string, token: string) {
+  return deletePlayerSessions(await getDb(), playerId, sha256(token));
+}
+
+function describeAgent(ua: string | null): string {
+  if (!ua) return 'Unknown device';
+  const os = /iphone/i.test(ua) ? 'iPhone' : /ipad/i.test(ua) ? 'iPad' : /android/i.test(ua) ? 'Android' : /mac os/i.test(ua) ? 'Mac' : /windows/i.test(ua) ? 'Windows' : /linux/i.test(ua) ? 'Linux' : 'Device';
+  const browser = /edg\//i.test(ua) ? 'Edge' : /crios|chrome/i.test(ua) ? 'Chrome' : /fxios|firefox/i.test(ua) ? 'Firefox' : /safari/i.test(ua) ? 'Safari' : 'browser';
+  return `${os} · ${browser}`;
 }
 
 // ---------------------------------------------------------------------------
