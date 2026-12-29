@@ -86,6 +86,9 @@ export function HostPanel({ s, g, open, onClose }: { s: ViewerState; g: GameHook
             </button>
           ) : null}
           {h.scheduleMode === 'scheduled' ? <p className="text-xs text-muted">Strict schedule: steps move by the clock. You can extend, skip or pause.</p> : null}
+          {h.scheduleMode === 'player_paced' ? (
+            <p className="text-xs text-muted">Player-paced: each step waits for everyone to tap Ready. If someone has wandered off, use the button above to move on without them.</p>
+          ) : null}
 
           <div className="grid grid-cols-3 gap-2">
             <button className="btn btn-ghost text-sm" onClick={() => run({ type: 'HostExtend', minutes: 5 }, 'Extended 5 min')}>

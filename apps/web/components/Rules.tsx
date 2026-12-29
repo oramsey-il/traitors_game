@@ -22,15 +22,20 @@ export function RulesText({ s }: { s: ViewerState }) {
         Instead they agree three names in their team chat. That night the traitors must murder one of those three, and shields don’t count.
       </p>
       <p>
-        <b className="text-gold">The round table.</b> Everyone alive votes in secret to banish one player. You can change your vote until it closes. Votes are read out one by one.
-        A tie means a revote between the tied players only; a second tie is settled at random. A banished player’s role is revealed.
+        <b className="text-gold">The round table.</b> First you take your seats and talk: there is always time to discuss before voting opens
+        {s.game.paced ? ' (it opens once everyone taps “ready to begin voting”)' : ''}. Then everyone alive votes in secret to banish one player. Once you lock in your vote it can’t
+        change. {s.game.paced ? 'When everyone has locked in, the' : 'The'} votes are read out one by one. A tie means a revote between the tied players only; a second tie is settled
+        at random. The banished player says their last words, then reveals who they really are.
       </p>
       <p>
         <b className="text-gold">Night.</b> The traitors choose someone to murder. They must all agree, or nobody dies. A murdered player’s role stays secret. The public chat is
-        closed at night.
+        closed at night.{s.game.paced ? ' The night lasts a fixed time; then everyone taps “ready for the next day”.' : ''} In the morning everyone arrives for breakfast one by one, and
+        the news follows.
       </p>
       <p>
-        <b className="text-gold">Recruitment.</b> Near the end, the traitors may offer one Faithful a place among them. Accept and you become a traitor. Nobody else is told.
+        <b className="text-gold">Recruitment.</b> If a banishment leaves only one traitor before the endgame, that night the last traitor must recruit instead of murdering. The
+        Faithful they choose (or the game chooses, if they don’t) gets an ultimatum: join the traitors, or be murdered. Nobody else is told who was asked. While two or more
+        traitors remain, and once the endgame has begun, there is no recruitment.
       </p>
       <p>
         <b className="text-gold">The endgame.</b> On the last day the living vote to end the game or banish again. It ends only if everyone votes to end. If any traitor is still alive

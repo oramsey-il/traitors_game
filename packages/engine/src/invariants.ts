@@ -47,7 +47,7 @@ export function checkEventAudiences(events: EngineEvent[]): string[] {
     } else if (declared !== 'any' && declared !== e.audience.kind) errors.push(`${e.type} sent to ${e.audience.kind}, expected ${declared}`);
     if (e.audience.kind === 'public') {
       const json = JSON.stringify(e.payload);
-      const allowRole = ['PLAYER_BANISHED', 'MORNING_ANNOUNCEMENT', 'PLAYER_MURDERED', 'GAME_FINISHED'].includes(e.type);
+      const allowRole = ['PLAYER_BANISHED', 'ROLE_REVEALED', 'MORNING_ANNOUNCEMENT', 'PLAYER_MURDERED', 'GAME_FINISHED'].includes(e.type);
       if (!allowRole && /"role"\s*:\s*"(traitor|faithful)"/.test(json)) errors.push(`${e.type} leaks a role publicly`);
       if (e.type !== 'VOTE_REVEALED' && e.type !== 'GAME_FINISHED' && /"targetId"/.test(json)) errors.push(`${e.type} leaks a vote target publicly`);
     }

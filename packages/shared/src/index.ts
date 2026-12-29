@@ -79,6 +79,17 @@ export const EVENT_TYPES = {
   TIE_REVOTE_STARTED: 'public',
   RANDOM_TIEBREAK: 'public',
   PLAYER_BANISHED: 'public',
+  /** A banished player's role, revealed by them (or by the timer or host) after their last words. */
+  ROLE_REVEALED: 'public',
+  /** Discussion before voting at a round table. */
+  DISCUSSION_STARTED: 'public',
+  DISCUSS_PROGRESS: 'public',
+  /** Player-paced games: who is ready to move on from a finished step. */
+  GATE_PROGRESS: 'public',
+  /** Player-paced games: the night's clock ran out. */
+  NIGHT_ENDED: 'public',
+  /** Staged mornings: the living arrive one by one before the news. */
+  MORNING_GATHERING: 'public',
   NO_BANISHMENT: 'public',
   NIGHT_PICK: 'role',
   MURDER_RESOLVED: 'system',
@@ -157,6 +168,15 @@ export interface PublicStepSummary {
 export interface OfferView {
   id: string;
   expiresAt: string;
+  /** Join or be murdered. */
+  ultimatum: boolean;
+}
+
+/** Who is ready (launch pages, discussion, moving on in player-paced games). */
+export interface ReadyView {
+  readyIds: string[];
+  requiredIds: string[];
+  iAmReady: boolean;
 }
 
 export interface AckStepView {
@@ -193,8 +213,12 @@ export interface BriefingView {
 
 export interface RoundtableView {
   kind: 'ROUNDTABLE';
-  phase: 'briefing' | 'debate' | 'voting' | 'awaiting_reveal' | 'revealing' | 'done';
+  phase: 'briefing' | 'debate' | 'voting' | 'awaiting_reveal' | 'revealing' | 'farewell' | 'done';
   briefing: BriefingView | null;
+  /** Player-paced discussion: everyone taps "I'm ready to begin voting". Null when timed. */
+  discussion: ReadyView | null;
+  /** 'farewell': the banished player's role is revealed when they tap, or by itself at this time (null: waits for them or the host). */
+  revealRoleAt: string | null;
   /** 1 for the first round table of the game, and so on. */
   ordinal: number;
   /** No further round table is planned before the endgame decision or finale. */
@@ -214,6 +238,10 @@ export interface RoundtableView {
 export interface NightView {
   kind: 'NIGHT';
   recruitNight: boolean | null; // null for non-traitors (no leak of recruitment schedule beyond the rules)
+  /** Traitors only: tonight the last traitor must recruit instead of murdering. */
+  recruitOnly: boolean | null;
+  /** Player-paced games: the night is over; waiting for everyone to be ready for the next day. */
+  ended: boolean;
 }
 
 export interface MorningView {
@@ -221,6 +249,9 @@ export interface MorningView {
   variant: 'morning' | 'dawn';
   victimId: string | null;
   announced: boolean;
+  /** Staged mornings: the order the living arrive in, and when the news is announced. */
+  arrivalOrder: string[] | null;
+  announceAt: string | null;
 }
 
 export interface MiniGameStepView {
@@ -283,6 +314,8 @@ export interface LairView {
   night: null | {
     stepIndex: number;
     recruitEnabled: boolean;
+    /** Tonight the last traitor recruits instead of murdering (join or be murdered). */
+    recruitOnly: boolean;
     murderTargets: string[];
     /** Tonight only shortlisted players can be murdered, and shields don't count. */
     shortlistOnly: boolean;
@@ -315,7 +348,7 @@ export interface HostView {
   advanceLabel: string | null;
   canStartReveal: boolean;
   ackCount: number | null;
-  scheduleMode: 'host_driven' | 'scheduled' | 'relative';
+  scheduleMode: 'host_driven' | 'scheduled' | 'relative' | 'player_paced';
 }
 
 export interface LobbyView {
@@ -369,6 +402,10 @@ export interface ViewerState {
     aliveCount: number;
     commitmentHash: string | null;
     oneDay: boolean;
+    /** The players set the pace (player-paced games). */
+    paced: boolean;
+    /** Discussion, farewell reveals and staged mornings are on. */
+    theatre: boolean;
   };
   me: {
     id: string;
@@ -388,6 +425,8 @@ export interface ViewerState {
   secretMissions: SecretMissionView[] | null;
   /** I hold a shield against tonight's murder (only I can see this). */
   myShield: boolean;
+  /** Player-paced games: the step is finished and waits for everyone to be ready to move on. */
+  gate: ReadyView | null;
   /** The murder shortlist, once a mission has started it. Picks are shown only to the choosing team. */
   shortlist: ShortlistView | null;
   traitors: string[] | null;
@@ -413,7 +452,8 @@ export const JoinSchema = z.object({ name: NameSchema, pin: PinSchema, avatar: A
 export const LoginSchema = z.object({ name: NameSchema, pin: PinSchema });
 
 export const PlayerActionSchema = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('Ack'), stepIndex: z.number().int() }),
+  z.object({ type: z.literal('Ack'), stepIndex: z.number().int(), stage: z.enum(['discuss', 'next']).optional() }),
+  z.object({ type: z.literal('RevealMyRole'), stepIndex: z.number().int() }),
   z.object({ type: z.literal('CastVote'), round: z.number().int(), targetId: z.string().nullable() }),
   z.object({ type: z.literal('SubmitNightPick'), kind: z.enum(['murder', 'recruit']), targetId: z.string().nullable() }),
   z.object({ type: z.literal('RespondRecruitOffer'), offerId: z.string(), accept: z.boolean() }),

@@ -3,13 +3,14 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { EndgameView, MorningView, PublicPlayer, RoundtableView, ViewerState } from '@traitors/shared';
-import { type GameHook, api, buzz, formatClock, formatRemaining, useNow } from '@/lib/client';
+import { type GameHook, api, buzz, formatRemaining, useNow } from '@/lib/client';
 import { RoleCard } from './RoleCard';
 import { RulesText } from './Rules';
 import { Avatar, Card, PlayerPicker, RoleBadge, Title, toast } from './ui';
 import { MissionBody } from './Missions';
 import { MissionBriefing, RoundtableBriefing } from './Briefings';
 import { ShortlistCard } from './Shortlist';
+import { GateBar, ReadyPanel } from './Ready';
 import type { MiniGameStepView } from '@traitors/shared';
 
 export function StepCard({ s, g, openChannel, openDiary }: { s: ViewerState; g: GameHook; openChannel: (id: string) => void; openDiary: () => void }) {
@@ -65,15 +66,16 @@ export function StepCard({ s, g, openChannel, openDiary }: { s: ViewerState; g: 
             if (step.phase === 'briefing') return <RoundtableBriefing s={s} rt={step} g={g} />;
             return <Roundtable s={s} rt={step} g={g} />;
           case 'NIGHT':
-            return <Night s={s} openDiary={openDiary} />;
+            return <Night s={s} ended={step.ended} openDiary={openDiary} />;
           case 'MORNING':
-            return <Morning s={s} m={step} />;
+            return step.announced ? <Morning s={s} m={step} /> : <Gathering s={s} m={step} g={g} />;
           case 'ENDGAME_DECISION':
             return <Endgame s={s} eg={step} g={g} />;
           case 'FINALE':
             return <Finale s={s} />;
         }
       })()}
+      <GateBar s={s} g={g} />
     </div>
   );
 }
@@ -165,21 +167,25 @@ function OfferCard({ s, g }: { s: ViewerState; g: GameHook }) {
   const now = useNow(g.serverOffset);
   const left = now ? new Date(offer.expiresAt).getTime() - now : 0;
   async function respond(accept: boolean) {
-    if (!confirm(accept ? 'Join the traitors? This cannot be undone.' : 'Refuse the offer?')) return;
+    if (!confirm(accept ? 'Join the traitors? This cannot be undone.' : offer.ultimatum ? 'Refuse? You will be murdered.' : 'Refuse the offer?')) return;
     const r = await g.act({ type: 'RespondRecruitOffer', offerId: offer.id, accept });
     if (!r.ok) toast(r.error);
   }
   return (
     <section className="card border-traitor/60 p-4 rise">
       <p className="text-xs uppercase tracking-[0.3em] text-traitor">A sealed letter</p>
-      <p className="font-display mt-1 text-2xl">The traitors want you.</p>
-      <p className="mt-2 text-sm text-muted">Join them and win with them, or refuse. Nobody else will know. {now ? formatRemaining(left) : '…'} to decide; silence means no.</p>
+      <p className="font-display mt-1 text-2xl">{offer.ultimatum ? 'Join us, or die.' : 'The traitors want you.'}</p>
+      <p className="mt-2 text-sm text-muted">
+        {offer.ultimatum
+          ? `The last traitor has chosen you. Join them and win with them, or refuse and be murdered. Nobody else will know you were asked. ${now ? formatRemaining(left) : '…'} to decide; silence means murder.`
+          : `Join them and win with them, or refuse. Nobody else will know. ${now ? formatRemaining(left) : '…'} to decide; silence means no.`}
+      </p>
       <div className="mt-3 grid grid-cols-2 gap-2">
         <button className="btn btn-blood" onClick={() => respond(true)}>
           Join the traitors
         </button>
         <button className="btn btn-ghost" onClick={() => respond(false)}>
-          Refuse
+          {offer.ultimatum ? 'Refuse and die' : 'Refuse'}
         </button>
       </div>
     </section>
@@ -190,7 +196,9 @@ function Roundtable({ s, rt, g }: { s: ViewerState; rt: RoundtableView; g: GameH
   const byId = (id: string | null) => (id ? s.players.find((p) => p.id === id) : undefined);
   const current = rt.rounds[rt.rounds.length - 1]!;
   const me = s.me;
-  const canVote = !!me && me.publicStatus === 'alive' && rt.phase === 'voting';
+  const canVote = !!me && me.publicStatus === 'alive' && rt.phase === 'voting' && !rt.myVote;
+  const [choice, setChoice] = useState<{ round: number; id: string } | null>(null);
+  const chosen = choice && choice.round === current.round ? choice.id : null;
   const candidates = s.players.filter(
     (p) => p.publicStatus === 'alive' && p.id !== me?.id && (!current.allowedTargets || current.allowedTargets.includes(p.id)),
   );
@@ -199,11 +207,14 @@ function Roundtable({ s, rt, g }: { s: ViewerState; rt: RoundtableView; g: GameH
     if (rt.phase === 'revealing') buzz(40);
   }, [current.revealed.length, rt.phase]);
 
-  async function vote(targetId: string) {
-    const r = await g.act({ type: 'CastVote', round: current.round, targetId });
+  async function lockIn() {
+    if (!chosen) return;
+    const r = await g.act({ type: 'CastVote', round: current.round, targetId: chosen });
     if (!r.ok) toast(r.error);
-    else buzz(30);
+    else buzz([30, 30, 60]);
   }
+
+  if (rt.phase === 'debate') return <Discussion s={s} rt={rt} g={g} />;
 
   const voted = current.votedIds.map((id) => byId(id)).filter(Boolean) as PublicPlayer[];
 
@@ -211,12 +222,10 @@ function Roundtable({ s, rt, g }: { s: ViewerState; rt: RoundtableView; g: GameH
     <Card>
       <Title
         sub={
-          rt.phase === 'debate'
-            ? `Talk it through in the chat. Voting opens ${formatClock(rt.votingOpensAt)}.`
-            : rt.phase === 'voting'
+          rt.phase === 'voting'
               ? current.allowedTargets
-                ? 'A tie! Vote again, for one of the tied players only.'
-                : 'Choose who to banish. You can change your vote until voting closes.'
+                ? 'A tie! Vote again, for one of the tied players only. Choose, then lock in.'
+                : `Choose who to banish, then lock in. A locked-in vote can’t change.${s.game.paced ? ' The votes are read out once everyone has locked in.' : ''}`
               : rt.phase === 'awaiting_reveal'
                 ? 'Voting has closed. The host will reveal the votes.'
                 : rt.phase === 'revealing'
@@ -227,7 +236,19 @@ function Roundtable({ s, rt, g }: { s: ViewerState; rt: RoundtableView; g: GameH
         Round table{current.round > 1 ? ` · revote` : ''}
       </Title>
 
-      {rt.phase === 'voting' && canVote ? <PlayerPicker players={candidates} selected={rt.myVote} onPick={vote} /> : null}
+      {canVote ? (
+        <>
+          <PlayerPicker players={candidates} selected={chosen} onPick={(id) => setChoice({ round: current.round, id })} />
+          <button className="btn btn-blood mt-3 w-full" disabled={!chosen} onClick={lockIn}>
+            {chosen ? `🔒 Lock in my vote for ${byId(chosen)?.name}` : 'Choose someone to banish'}
+          </button>
+        </>
+      ) : null}
+      {rt.phase === 'voting' && rt.myVote ? (
+        <p className="rise rounded-xl border border-gold/40 bg-black/30 p-3 text-center">
+          🔒 Locked in: <b className="font-display text-lg">{byId(rt.myVote)?.name}</b>
+        </p>
+      ) : null}
       {rt.phase === 'voting' && me && me.publicStatus !== 'alive' ? <p className="text-sm text-muted">Ghosts watch the round table but cannot vote.</p> : null}
 
       {(rt.phase === 'voting' || rt.phase === 'awaiting_reveal') && (
@@ -273,7 +294,8 @@ function Roundtable({ s, rt, g }: { s: ViewerState; rt: RoundtableView; g: GameH
         ) : null,
       )}
 
-      {rt.outcome ? (
+      {rt.phase === 'farewell' && rt.outcome?.banishedId ? <Farewell s={s} rt={rt} g={g} /> : null}
+      {rt.outcome && rt.phase !== 'farewell' ? (
         <div className="rise mt-5 rounded-xl border border-gold/40 bg-black/40 p-4 text-center">
           {rt.outcome.banishedId ? (
             <>
@@ -292,6 +314,111 @@ function Roundtable({ s, rt, g }: { s: ViewerState; rt: RoundtableView; g: GameH
           )}
         </div>
       ) : null}
+    </Card>
+  );
+}
+
+/** Forced discussion before the vote: a timer in timed games, everyone's "ready" in player-paced ones. */
+function Discussion({ s, rt, g }: { s: ViewerState; rt: RoundtableView; g: GameHook }) {
+  const now = useNow(g.serverOffset);
+  const left = rt.votingOpensAt && now ? new Date(rt.votingOpensAt).getTime() - now : null;
+  const alive = s.me?.publicStatus === 'alive';
+  return (
+    <Card>
+      <p className="text-xs uppercase tracking-[0.3em] text-gold">Round table {rt.ordinal}{rt.currentRound > 1 ? ' · revote' : ''}</p>
+      <Title>The time has come to discuss</Title>
+      <div className="rounded-2xl border border-gold/30 bg-gradient-to-b from-[#2a1f12] to-[#120d08] p-5 text-center">
+        <p className="font-display text-xl leading-snug">Who do you trust? Who do you want to hear more from?</p>
+        <p className="mt-3 text-[15px] leading-relaxed text-stone-300">
+          Look around the table. Ask your questions, make your case, and listen to how people answer. The time for discussion is now. We vote shortly.
+        </p>
+        {left !== null ? (
+          <p className="mt-4 font-mono text-4xl tabular-nums text-gold">{formatRemaining(Math.max(0, left))}</p>
+        ) : null}
+        {left !== null ? <p className="text-xs text-muted">until voting opens</p> : null}
+      </div>
+      {rt.discussion ? (
+        <>
+          <p className="mt-4 text-center text-sm text-muted">When you’re satisfied, tap below. Voting opens when everyone is ready.</p>
+          <ReadyPanel
+            s={s}
+            g={g}
+            ready={rt.discussion}
+            stage="discuss"
+            label="I’m ready to begin voting"
+            doneLabel="✓ Ready to vote"
+            note="Voting opens when everyone is ready."
+            sticky={false}
+          />
+        </>
+      ) : !alive ? (
+        <p className="mt-4 text-center text-sm text-muted">Ghosts watch the round table in silence.</p>
+      ) : null}
+    </Card>
+  );
+}
+
+/** The banished player's last words; they reveal their own role. */
+function Farewell({ s, rt, g }: { s: ViewerState; rt: RoundtableView; g: GameHook }) {
+  const now = useNow(g.serverOffset);
+  const p = s.players.find((x) => x.id === rt.outcome!.banishedId);
+  const isMe = rt.outcome!.banishedId === s.me?.id;
+  const left = rt.revealRoleAt && now ? Math.max(0, new Date(rt.revealRoleAt).getTime() - now) : null;
+  return (
+    <div className="rise mt-5 rounded-2xl border border-blood/50 bg-gradient-to-b from-[#2a0f0f] to-[#0d0606] p-5 text-center">
+      <div className="flex justify-center">{p ? <Avatar p={p} size={72} /> : null}</div>
+      <p className="font-display mt-3 text-2xl">{isMe ? 'You have been banished.' : `${p?.name} has been banished.`}</p>
+      {rt.outcome!.method === 'random' ? <p className="text-sm text-muted">The tie was settled by fate.</p> : null}
+      {isMe ? (
+        <>
+          <p className="mt-3 text-[15px] leading-relaxed text-stone-300">The table is waiting. Say your last words, then show them who you really are.</p>
+          <button
+            className="btn btn-blood mt-4 w-full py-4 text-lg"
+            onClick={async () => {
+              const r = await g.act({ type: 'RevealMyRole', stepIndex: s.game.stepIndex });
+              if (!r.ok) toast(r.error);
+              else buzz([80, 60, 160]);
+            }}
+          >
+            Reveal who I am
+          </button>
+          {left !== null ? <p className="mt-2 text-xs text-muted">It reveals itself in {formatRemaining(left)}.</p> : null}
+        </>
+      ) : (
+        <>
+          <p className="mt-3 text-[15px] leading-relaxed text-stone-300">Their last words. Then they will reveal whether they were Faithful, or a traitor.</p>
+          <p className="mt-3 animate-pulse text-sm text-gold">{left !== null ? `Revealed in ${formatRemaining(left)}` : `Waiting for ${p?.name ?? 'them'} to reveal…`}</p>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Matches MORNING_ARRIVAL_MS in the engine. */
+const ARRIVAL_MS = 1200;
+
+/** Staged mornings: the living arrive for breakfast one at a time; the news follows. */
+function Gathering({ s, m, g }: { s: ViewerState; m: MorningView; g: GameHook }) {
+  const now = useNow(g.serverOffset);
+  const order = m.arrivalOrder ?? [];
+  const end = m.announceAt ? new Date(m.announceAt).getTime() : 0;
+  // The engine announces at open + lead + n arrivals; arrival i comes (n - i) arrivals before that.
+  const shown = now ? order.filter((_, i) => now >= end - (order.length - i) * ARRIVAL_MS) : [];
+  return (
+    <Card>
+      <Title sub="Everyone who survived the night is coming down to breakfast, one by one.">{m.variant === 'dawn' ? 'Dawn' : 'Breakfast'}</Title>
+      <div className="flex min-h-40 flex-wrap justify-center gap-3 rounded-2xl bg-black/30 p-4">
+        {shown.map((id) => {
+          const p = s.players.find((x) => x.id === id);
+          return p ? (
+            <div key={id} className="rise flex w-16 flex-col items-center gap-1 text-center">
+              <Avatar p={p} size={44} />
+              <span className="w-full truncate text-xs">{p.id === s.me?.id ? 'You' : p.name}</span>
+            </div>
+          ) : null;
+        })}
+      </div>
+      <p className="mt-3 animate-pulse text-center text-sm text-muted">{shown.length < order.length ? 'Who will walk through the door next?' : 'Everyone who is coming is here…'}</p>
     </Card>
   );
 }
@@ -321,18 +448,28 @@ function Tally({ s, votes }: { s: ViewerState; votes: Array<{ targetId: string |
  * Every phone shows the same night screen (section 8.4), including the Diary
  * button: traitors pick the murder there, everyone else notes a hunch.
  */
-function Night({ s, openDiary }: { s: ViewerState; openDiary: () => void }) {
+function Night({ s, ended, openDiary }: { s: ViewerState; ended: boolean; openDiary: () => void }) {
+  if (ended)
+    return (
+      <section className="card flex min-h-[40dvh] flex-col items-center justify-center bg-gradient-to-b from-[#1a1830] to-[#05060a] p-6 text-center">
+        <span className="text-6xl">🌅</span>
+        <p className="font-display mt-4 text-3xl">The night is over</p>
+        <p className="mt-2 max-w-xs text-sm text-muted">Whatever was done in the dark is done. When you’re ready to face the day, say so below.</p>
+      </section>
+    );
   return (
     <section className="card flex min-h-[50dvh] flex-col items-center justify-center bg-gradient-to-b from-[#0b1020] to-[#05060a] p-6 text-center">
       <span className="text-6xl">🌙</span>
       <p className="font-display mt-4 text-3xl">Night falls</p>
-      <p className="mt-2 max-w-xs text-sm text-muted">The castle sleeps. The round table is silent until morning. Somewhere, the traitors are deciding.</p>
+      <p className="mt-2 max-w-xs text-sm text-muted">The castle sleeps. The round table is silent until morning. Somewhere, the traitors are meeting.</p>
       {s.me?.publicStatus === 'alive' ? (
         <button className="btn btn-ghost mt-6" onClick={openDiary}>
           📔 Open your diary
         </button>
       ) : null}
-      <p className="mt-6 text-xs text-muted">{s.game.oneDay ? 'Dawn comes in a few minutes.' : 'The morning letter arrives at breakfast.'}</p>
+      <p className="mt-6 text-xs text-muted">
+        {s.game.paced ? 'The night lasts a few minutes; then everyone says when they’re ready for the day.' : s.game.oneDay ? 'Dawn comes in a few minutes.' : 'The morning letter arrives at breakfast.'}
+      </p>
     </section>
   );
 }

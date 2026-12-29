@@ -224,6 +224,7 @@ function Settings({ s, g }: { s: ViewerState; g: GameHook }) {
         <label>
           Pacing
           <select className="input mt-1" value={draft.schedule.mode} onChange={(e) => set(['schedule', 'mode'], e.target.value)}>
+            <option value="player_paced">Player-paced (everyone taps Ready)</option>
             <option value="host_driven">Host-driven (deadlines as backup)</option>
             <option value="relative">Timed steps (minutes)</option>
             <option value="scheduled">Strict schedule</option>
@@ -232,9 +233,11 @@ function Settings({ s, g }: { s: ViewerState; g: GameHook }) {
         <label>
           Recruitment
           <select className="input mt-1" value={draft.recruitment.mode} onChange={(e) => set(['recruitment', 'mode'], e.target.value)}>
-            <option value="after_murder">After the murder</option>
-            <option value="instead_of_murder">Instead of a murder</option>
+            <option value="last_traitor">When one traitor is left (ultimatum)</option>
             <option value="off">Off</option>
+            {draft.recruitment.mode === 'after_murder' || draft.recruitment.mode === 'instead_of_murder' ? (
+              <option value={draft.recruitment.mode}>Old: on a set night</option>
+            ) : null}
           </select>
         </label>
         <label>
@@ -309,6 +312,10 @@ function Settings({ s, g }: { s: ViewerState; g: GameHook }) {
         <label className="mt-2 flex items-center gap-2">
           <input type="checkbox" checked={draft.briefings !== false} onChange={(e) => set(['briefings'], e.target.checked)} /> Launch pages: everyone reads the briefing and taps
           Ready before each mission and round table
+        </label>
+        <label className="mt-2 flex items-center gap-2">
+          <input type="checkbox" checked={draft.theatre !== false} onChange={(e) => set(['theatre'], e.target.checked)} /> Theatre: discussion before voting, last words
+          and a role reveal for the banished, and breakfast arrivals each morning
         </label>
         <label className="mt-2 flex items-center gap-2">
           <input type="checkbox" checked={draft.miniGames.shuffle !== false} onChange={(e) => set(['miniGames', 'shuffle'], e.target.checked)} /> Random order (drawn when the game starts)

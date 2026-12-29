@@ -1,6 +1,7 @@
 'use client';
 
 import type { BriefingView, MiniGameStepView, RoundtableView, ViewerState } from '@traitors/shared';
+import { roundtableSpeech } from '@/lib/narrative';
 import { type GameHook, formatClock } from '@/lib/client';
 import { Avatar, Card, Title, toast } from './ui';
 
@@ -170,99 +171,17 @@ export function MissionBriefing({ s, step, g, openTeamChat }: { s: ViewerState; 
 // ---------------------------------------------------------------------------
 
 /** Original lines for each round table: the first, then rising tension, then the last. */
-const OPENERS: Array<{ title: string; lines: string[] }> = [
-  {
-    title: 'The first round table',
-    lines: [
-      'Take your seats. Look to your left. Look to your right.',
-      'Somewhere around this table sit {traitors}: people you know, people you like, people who smile at you and lie through their teeth.',
-      'Until now the traitors have had it all their own way. Tonight, for the first time, the Faithful strike back. Speak up, or stay quiet and become a suspect yourself.',
-    ],
-  },
-  {
-    title: 'The second round table',
-    lines: [
-      'The table already feels smaller.',
-      'You have watched each other play. You have heard who was quick to accuse, and noticed who was quicker to agree. The traitors are still here, still murdering, and still voting alongside you.',
-      'Every vote you cast for a Faithful is a gift to them. Make this one count.',
-    ],
-  },
-  {
-    title: 'The third round table',
-    lines: [
-      'By now, alliances have formed. Friendships. Little understandings.',
-      'Traitors love an alliance. There is no better place to hide than inside a group that has promised to protect each other.',
-      'Who has never once been suspected? Ask yourselves why.',
-    ],
-  },
-  {
-    title: 'The fourth round table',
-    lines: [
-      'Look at who is still sitting here.',
-      'Each of you has survived the murders so far. Is that luck? Or has someone been spared because they are useful to the people doing the killing?',
-      'The traitors are counting on your doubts. Do not give them the satisfaction.',
-    ],
-  },
-  {
-    title: 'The fifth round table',
-    lines: [
-      'Fewer seats. Fewer places to hide.',
-      'Every story has been told twice now, and some of them have changed. Somebody here is keeping track of their lies very carefully.',
-      'Tonight, catch them out.',
-    ],
-  },
-];
-
-const LATER = {
-  title: 'Another round table',
-  lines: [
-    'The candles are burning low, and still the traitors walk among you.',
-    'You have heard every excuse and every alibi. Now it is time to trust your instincts, and your memory.',
-  ],
-};
-
-const FINAL = {
-  title: 'The final round table',
-  lines: [
-    'This is it. The last round table before the end.',
-    'After tonight’s banishment, those who remain will decide whether the game is over. If even one traitor is still among you when you choose to stop, the traitors take everything.',
-    'There is nowhere left to hide, and no more time to be polite. Whoever you think it is, say it now.',
-  ],
-};
-
-const CONTINUED = {
-  title: 'You chose to continue',
-  lines: [
-    'Not everyone was ready to end it. Someone at this table still doesn’t trust the person beside them.',
-    'So you banish again. Is the doubter a Faithful who has spotted something, or a traitor trying to thin the herd before the end?',
-  ],
-};
-
-function traitorPhrase(n: number | null) {
-  if (!n) return 'the traitors';
-  return n === 1 ? 'one traitor' : `${['', 'one', 'two', 'three', 'four', 'five', 'six'][n] ?? n} traitors`;
-}
-
 export function RoundtableBriefing({ s, rt, g }: { s: ViewerState; rt: RoundtableView; g: GameHook }) {
   const b = rt.briefing;
-  const speech = rt.continued > 0 && rt.endgameNext ? CONTINUED : rt.isFinal || rt.endgameNext ? FINAL : (OPENERS[rt.ordinal - 1] ?? LATER);
-  const start = s.game.traitorCount ?? null;
-  const caught = s.players.filter((p) => p.publicStatus === 'banished' && p.revealedRole === 'traitor').length;
-  const banishedFaithful = s.players.filter((p) => p.publicStatus === 'banished' && p.revealedRole === 'faithful').length;
-  const murdered = s.players.filter((p) => p.publicStatus === 'murdered').length;
-  const alive = s.players.filter((p) => p.publicStatus === 'alive').length;
-  const tally =
-    rt.ordinal > 1
-      ? `${alive} of you remain. ${murdered ? `${murdered} murdered. ` : ''}${caught ? `${caught} traitor${caught === 1 ? '' : 's'} caught. ` : 'Not one traitor caught. '}${banishedFaithful ? `${banishedFaithful} Faithful wrongly banished.` : ''}`
-      : null;
+  const { title, lines, tally } = roundtableSpeech(s, rt);
   const shortlist = s.shortlist;
   return (
     <section className="card rise border-gold/50 bg-gradient-to-b from-[#2a1c10] via-[#17110b] to-[#0d0a07] p-5">
       <p className="text-center text-xs uppercase tracking-[0.4em] text-gold">🕯️ Round table {rt.ordinal} 🕯️</p>
-      <p className="font-display mt-2 text-center text-3xl">{speech.title}</p>
+      <p className="font-display mt-2 text-center text-3xl">{title}</p>
       <div className="mt-4 flex flex-col gap-3 text-center font-display text-lg italic leading-snug text-stone-100">
-        {speech.lines.map((l, i) => (
-          <p key={i}>{l.replace('{traitors}', traitorPhrase(start))}</p>
+        {lines.map((l, i) => (
+          <p key={i}>{l}</p>
         ))}
       </div>
       {tally ? <p className="mt-4 text-center text-sm text-muted">{tally}</p> : null}
@@ -270,10 +189,22 @@ export function RoundtableBriefing({ s, rt, g }: { s: ViewerState; rt: Roundtabl
       <div className="mt-5 rounded-xl bg-black/30 p-3">
         <Section icon="🗳️" title="How the vote works">
           <ul className="list-disc space-y-1 pl-5">
-            <li>First, talk. Accuse, defend, question. Use the main chat if you’re apart.</li>
-            <li>{rt.votingOpensAt ? `Voting opens at ${formatClock(rt.votingOpensAt)}. ` : 'When voting opens, '}every living player votes for one person to banish. You can change your vote until voting closes.</li>
-            <li>The votes are revealed one by one, so everyone sees who voted for whom.</li>
-            <li>The player with the most votes is banished, and their role is revealed.</li>
+            <li>
+              First, talk. Accuse, defend, question. Use the main chat if you’re apart.{' '}
+              {s.game.paced
+                ? 'Voting opens when everyone has tapped “I’m ready to begin voting”.'
+                : s.game.theatre
+                  ? 'There is time set aside for discussion before voting opens.'
+                  : rt.votingOpensAt
+                    ? `Voting opens at ${formatClock(rt.votingOpensAt)}.`
+                    : ''}
+            </li>
+            <li>Every living player votes for one person to banish, then locks it in. A locked-in vote can’t change.</li>
+            <li>{s.game.paced ? 'Once everyone has locked in, the' : 'The'} votes are revealed one by one, so everyone sees who voted for whom.</li>
+            <li>
+              The player with the most votes is banished.{' '}
+              {s.game.theatre ? 'They get their last words, then reveal on their own phone whether they were Faithful or a traitor.' : 'Their role is revealed.'}
+            </li>
             <li>A tie means a revote between the tied players only. If it’s still tied, fate decides at random.</li>
           </ul>
         </Section>

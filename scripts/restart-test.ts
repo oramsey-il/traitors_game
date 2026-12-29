@@ -173,6 +173,11 @@ try {
   await sleep(2500);
   const morning = await state();
   if (morning.game.stepIndex <= after.game.stepIndex) fail('the night did not end after the restart');
+  // Theatre mornings gather everyone first; the host's advance announces the news at once.
+  if (morning.step?.kind === 'MORNING' && !morning.step.announced) {
+    await hostCmd({ type: 'HostAdvance', stepIndex: morning.game.stepIndex });
+    await sleep(1500);
+  }
   const replayed = listen(before.lastSeq);
   await sleep(1500);
   live.stop();

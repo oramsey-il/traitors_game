@@ -85,8 +85,13 @@ export function revoteMs(config: GameConfigT): number {
 }
 
 export function effectiveMode(config: GameConfigT): GameConfigT['schedule']['mode'] {
+  // Player-paced stays player-paced when sped up: only its mission and night clocks get faster.
+  if (config.schedule.mode === 'player_paced') return 'player_paced';
   return config.rehearsal.enabled ? 'relative' : config.schedule.mode;
 }
+
+/** Share of a timed round table given to discussion before voting opens. */
+export const DISCUSSION_SHARE = 1 / 3;
 
 export interface StepWindow {
   closesAt: Date | null;
@@ -102,6 +107,10 @@ export function computeWindow(config: GameConfigT, s: PlanStep, now: Date, gameS
   if (s.kind === 'FINALE') return { closesAt: null, votingOpensAt: null };
   const relative = new Date(now.getTime() + relativeMinutes(config, s.kind) * MIN);
   if (effectiveMode(config) === 'relative') return { closesAt: relative, votingOpensAt: null };
+  if (effectiveMode(config) === 'player_paced') {
+    // Only missions and the night are timed; everything else waits for the players (or the host).
+    return { closesAt: s.kind === 'MINIGAME' || s.kind === 'NIGHT' ? relative : null, votingOpensAt: null };
+  }
 
   const tz = config.schedule.timezone;
   const day1 = config.schedule.startDate ?? gameStartDate;

@@ -2,15 +2,16 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { stepLabel } from '@traitors/engine';
-import type { PublicPlayer, RoundtableView, ViewerState } from '@traitors/shared';
+import type { EndgameView, MiniGameStepView, MorningView, PublicPlayer, RoundtableView, ViewerState } from '@traitors/shared';
 import { formatRemaining, useNow } from '@/lib/client';
+import { MISSION_QUICK, prizeLine, roundtableSpeech } from '@/lib/narrative';
 import { sfx } from '@/lib/sound';
-import { Avatar } from './ui';
 
 /**
- * Table screen (section 12.6): a TV or laptop in the room. It is a public-only
- * viewer, so it shows exactly what everyone may see: countdowns, reveals,
- * announcements and the roster. Big type, no controls.
+ * Table screen (section 12.6): a TV or laptop in the room, the centre of the game.
+ * It is a public-only viewer, so it shows exactly what everyone may see, and narrates
+ * it: what is happening, what to do on your phone, and what comes next. Reveals are
+ * staged in step with the engine (the banished player's role, the morning arrivals).
  */
 export function TableScreen({ code, token }: { code: string; token: string }) {
   const [s, setS] = useState<ViewerState | null>(null);
@@ -60,287 +61,994 @@ export function TableScreen({ code, token }: { code: string; token: string }) {
   const now = useNow(offset);
 
   if (error) return <Centered>{error}</Centered>;
-  if (!s) return <Centered>Loading…</Centered>;
+  if (!s) return <Centered>Lighting the candles…</Centered>;
 
-  const step = s.game.steps[s.game.stepIndex];
-  const remaining = s.game.closesAt && now ? new Date(s.game.closesAt).getTime() - now : null;
-  const byId = (id: string | null) => (id ? s.players.find((p) => p.id === id) : undefined);
-  const lobby = s.game.status === 'lobby';
-  const night = s.step?.kind === 'NIGHT';
-
+  const scene = sceneOf(s);
+  const tone = toneOf(s);
   return (
-    <main className={`min-h-dvh p-8 transition-colors duration-1000 ${night ? 'bg-[#05060d]' : ''}`}>
-      <header className="flex items-start justify-between gap-6">
-        <div>
-          <h1 className="font-display text-5xl text-gold">{s.game.name}</h1>
-          <p className="mt-1 text-2xl text-muted">
-            {lobby ? `Join with code ${s.game.code}` : `${s.game.oneDay ? `Round ${s.game.round ?? 1}` : `Day ${s.game.day}`} · ${step ? stepLabel(step) : ''}`}
-            {s.game.paused ? ' · PAUSED' : ''}
-          </p>
+    <main className={`tv ${tone}`}>
+      {tone === 'tv-night' ? <Stars /> : null}
+      <Header s={s} now={now} soundOn={soundOn} toggleSound={() => setSoundOn((x) => !x)} />
+      <section className="relative z-10 flex min-h-0 flex-col items-center justify-center px-[5vw]">
+        <div key={scene} className="tv-in flex w-full max-w-[110rem] flex-col items-center">
+          <Stage s={s} now={now} />
         </div>
-        <div className="text-right">
-          {remaining !== null && !s.game.paused && s.game.status === 'running' ? (
-            <p className="font-mono text-6xl tabular-nums">
-              {s.game.speed > 1 ? <span className="mr-3 align-middle text-2xl text-gold">⏩{s.game.speed}×</span> : null}
-              {formatRemaining(remaining)}
-            </p>
-          ) : null}
-          {!lobby ? (
-            <p className="text-2xl text-muted">
-              {s.game.aliveCount} alive
-            </p>
-          ) : null}
-          <button className="mt-2 text-sm text-muted underline" onClick={() => setSoundOn((x) => !x)}>
-            {soundOn ? 'Sound on' : 'Sound off'}
-          </button>
-        </div>
-      </header>
-
-      <section className="mt-10">
-        <Stage s={s} byId={byId} now={now} />
       </section>
-      {s.game.buzz && now && now - new Date(s.game.buzz.at).getTime() < 15_000 ? (
-        <div className="flash fixed inset-0 z-50 flex items-center justify-center bg-ink/95 p-16 text-center">
-          <p className="font-display text-7xl leading-tight text-gold">{s.game.buzz.card ?? 'Look up.'}</p>
+      <Footer s={s} />
+      {s.game.paused ? (
+        <div className="absolute inset-0 z-40 grid place-items-center bg-black/80">
+          <div className="text-center">
+            <p className={EYEBROW}>Paused</p>
+            <p className="font-display mt-4 text-[clamp(2.5rem,5vw,6rem)]">{s.game.pauseReason === 'outage' ? 'One moment…' : 'The host has paused the game'}</p>
+          </div>
         </div>
       ) : null}
-
-      <section className="mt-12 grid grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] gap-4">
-        {s.players
-          .filter((p) => p.publicStatus !== 'removed' && p.publicStatus !== 'pending')
-          .map((p) => (
-            <div key={p.id} className={`flex flex-col items-center gap-1 text-center ${p.publicStatus === 'alive' || lobby ? '' : 'opacity-40'}`}>
-              <Avatar p={p} size={72} dim={!(p.publicStatus === 'alive' || lobby)} />
-              <p className="text-xl">{p.name}</p>
-              {p.publicStatus === 'banished' || p.publicStatus === 'murdered' ? (
-                <p className="text-sm text-muted">
-                  {p.publicStatus}
-                  {p.revealedRole ? ` · ${p.revealedRole}` : ''}
-                </p>
-              ) : null}
-            </div>
-          ))}
-      </section>
+      {s.game.buzz && now && now - new Date(s.game.buzz.at).getTime() < BUZZ_MS ? (
+        <div className="flash absolute inset-0 z-50 flex items-center justify-center bg-ink p-[6vw] text-center">
+          <p className="font-display text-[clamp(3rem,6vw,8rem)] leading-tight text-gold">{s.game.buzz.card ?? 'Look up.'}</p>
+        </div>
+      ) : null}
     </main>
   );
 }
 
+// ---------------------------------------------------------------------------
+// Typography and small parts
+// ---------------------------------------------------------------------------
+
+/** How long a buzz card covers the table screen. Phones keep their own, longer card. */
+const BUZZ_MS = 6_000;
+
+const EYEBROW = 'text-[clamp(0.85rem,1.25vw,1.5rem)] uppercase tracking-[0.45em] text-gold';
+const HEADLINE = 'font-display text-center text-[clamp(2.6rem,5.4vw,6.8rem)] leading-[1.04]';
+const NARRATION = 'font-display text-center italic text-[clamp(1.15rem,1.9vw,2.3rem)] leading-snug text-stone-200/90';
+const BODY = 'text-[clamp(1rem,1.35vw,1.7rem)] leading-snug';
+
 function Centered({ children }: { children: React.ReactNode }) {
-  return <main className="grid min-h-dvh place-items-center p-8 text-center font-display text-3xl text-muted">{children}</main>;
+  return <main className="tv grid place-items-center p-8 text-center font-display text-3xl text-muted">{children}</main>;
 }
 
-function Stage({ s, byId, now }: { s: ViewerState; byId: (id: string | null) => PublicPlayer | undefined; now: number }) {
-  if (s.game.status === 'lobby') {
-    const origin = typeof window === 'undefined' ? '' : window.location.origin;
-    return (
-      <div className="text-center">
-        <p className="text-3xl">Open {origin} on your phone</p>
-        <p className="mt-4 font-mono text-8xl tracking-[0.3em] text-gold">{s.game.code}</p>
+const GLOW = {
+  gold: '0 0 0 0.16em #d4a64a, 0 0 1.2em rgb(212 166 74 / 0.6)',
+  blood: '0 0 0 0.16em #d03a4f, 0 0 1.4em rgb(208 58 79 / 0.7)',
+  faithful: '0 0 0 0.16em #5b8def, 0 0 1.4em rgb(91 141 239 / 0.6)',
+} as const;
+
+function Face({ p, size, dim = false, ring, className = '' }: { p: Pick<PublicPlayer, 'avatar' | 'name'>; size: string; dim?: boolean; ring?: keyof typeof GLOW; className?: string }) {
+  return (
+    <span
+      aria-hidden
+      className={`tv-face ${className}`}
+      style={{ '--s': size, background: p.avatar.color, opacity: dim ? 0.32 : 1, filter: dim ? 'grayscale(1)' : undefined, boxShadow: ring ? GLOW[ring] : undefined } as React.CSSProperties}
+    >
+      {p.avatar.emoji}
+    </span>
+  );
+}
+
+function Stars() {
+  // A fixed sky: no randomness during render.
+  return (
+    <div aria-hidden className="pointer-events-none absolute inset-0">
+      {Array.from({ length: 70 }, (_, i) => (
+        <span key={i} className="tv-star" style={{ left: `${(i * 37.7) % 100}%`, top: `${(i * 19.3) % 62}%`, animationDelay: `${(i % 9) * 0.45}s` }} />
+      ))}
+    </div>
+  );
+}
+
+/** Players light up as they become ready. */
+function ReadyMeter({ s, ready, required, label }: { s: ViewerState; ready: string[]; required: string[]; label: string }) {
+  const people = required.map((id) => s.players.find((p) => p.id === id)).filter(Boolean) as PublicPlayer[];
+  return (
+    <div className="mt-[3vh] flex flex-col items-center gap-3">
+      <div className="flex max-w-[80vw] flex-wrap justify-center gap-[0.8vw]">
+        {people.map((p) => (
+          <Face key={p.id} p={p} size="clamp(2rem,3.2vw,4rem)" dim={!ready.includes(p.id)} ring={ready.includes(p.id) ? 'gold' : undefined} />
+        ))}
       </div>
-    );
-  }
-  if (s.outcome) {
-    return (
-      <div className="text-center">
-        <p className="font-display text-7xl text-gold">{s.outcome.winner === 'faithful' ? 'The Faithful win' : 'The Traitors win'}</p>
-        <p className="mt-4 text-2xl text-muted">The traitors were {Object.entries(s.outcome.roles).filter(([, r]) => r.role === 'traitor' || r.originalRole === 'traitor').map(([id]) => byId(id)?.name).join(', ')}</p>
+      <p className={`${BODY} text-muted`}>
+        <b className="text-parchment">{ready.filter((id) => required.includes(id)).length}</b> of {required.length} {label}
+      </p>
+    </div>
+  );
+}
+
+function Pips({ count, total, label }: { count: number; total: number; label: string }) {
+  return (
+    <div className="mt-[3vh] flex flex-col items-center gap-3">
+      <div className="flex gap-2">
+        {Array.from({ length: total }, (_, i) => (
+          <span key={i} className={`h-[0.9vw] min-h-2 w-[0.9vw] min-w-2 rounded-full transition-colors duration-500 ${i < count ? 'bg-gold shadow-[0_0_0.8vw_rgb(212_166_74/0.7)]' : 'bg-white/15'}`} />
+        ))}
       </div>
-    );
+      <p className={`${BODY} text-muted`}>
+        <b className="text-parchment">{count}</b> of {total} {label}
+      </p>
+    </div>
+  );
+}
+
+const byIdOf = (s: ViewerState) => (id: string | null | undefined) => (id ? s.players.find((p) => p.id === id) : undefined);
+
+function GateMeter({ s, label }: { s: ViewerState; label: string }) {
+  return s.gate ? <ReadyMeter s={s} ready={s.gate.readyIds} required={s.gate.requiredIds} label={label} /> : null;
+}
+
+// ---------------------------------------------------------------------------
+// Scene selection: a new scene animates in
+// ---------------------------------------------------------------------------
+
+function sceneOf(s: ViewerState): string {
+  if (s.game.status === 'lobby') return 'lobby';
+  if (s.outcome) return 'finale';
+  const st = s.step;
+  if (!st) return `step-${s.game.stepIndex}`;
+  const base = `${s.game.stepIndex}:${st.kind}`;
+  switch (st.kind) {
+    case 'ROUNDTABLE': {
+      const r = st.rounds.at(-1)!;
+      const p = st.phase === 'awaiting_reveal' || st.phase === 'revealing' ? 'reveal' : st.phase;
+      return `${base}:${p}:${r.round}`;
+    }
+    case 'MINIGAME':
+      return `${base}:${st.phase}:${st.status}`;
+    case 'MORNING':
+      return `${base}:${st.announced}`;
+    case 'NIGHT':
+      return `${base}:${st.ended}`;
+    case 'ENDGAME_DECISION':
+      return `${base}:${st.phase}`;
+    default:
+      return base;
   }
+}
+
+function toneOf(s: ViewerState): string {
+  const st = s.step;
+  if (s.outcome || s.game.status === 'lobby') return '';
+  if (st?.kind === 'NIGHT') return 'tv-night';
+  if (st?.kind === 'MORNING') return 'tv-dawn';
+  if (st?.kind === 'ROUNDTABLE' && (st.phase === 'farewell' || st.phase === 'done') && st.outcome?.banishedId) return 'tv-blood';
+  return '';
+}
+
+// ---------------------------------------------------------------------------
+// Header and footer: where we are, the clock, what to do, what's next
+// ---------------------------------------------------------------------------
+
+function Header({ s, now, soundOn, toggleSound }: { s: ViewerState; now: number; soundOn: boolean; toggleSound: () => void }) {
+  const step = s.game.steps[s.game.stepIndex];
+  const lobby = s.game.status === 'lobby';
+  const clock = clockOf(s);
+  const remaining = clock && now ? Math.max(0, new Date(clock.end).getTime() - now) : null;
+  const total = clock?.start ? new Date(clock.end).getTime() - new Date(clock.start).getTime() : null;
+  const frac = remaining !== null && total ? Math.max(0, Math.min(1, remaining / total)) : null;
+  return (
+    <header className="relative z-10 flex items-center justify-between gap-6 px-[3vw] pt-[2.4vh]">
+      <div className="min-w-0">
+        <p className="font-display truncate text-[clamp(1.2rem,2vw,2.6rem)] text-gold">{s.game.name}</p>
+        <p className="text-[clamp(0.8rem,1.1vw,1.35rem)] uppercase tracking-[0.3em] text-muted">
+          {lobby ? 'Gathering' : s.outcome ? 'The end' : `${s.game.oneDay ? `Round ${s.game.round ?? 1}` : `Day ${s.game.day}`} · ${step ? stepLabel(step) : ''}`}
+          {s.game.paced && !lobby && !s.outcome ? ' · player-paced' : ''}
+        </p>
+      </div>
+      <div className="flex items-center gap-[2vw]">
+        {!lobby && !s.outcome ? (
+          <div className="text-right">
+            <p className="font-display text-[clamp(1.4rem,2.4vw,3rem)] leading-none">{s.game.aliveCount}</p>
+            <p className="text-[clamp(0.7rem,0.9vw,1.1rem)] uppercase tracking-[0.3em] text-muted">still in</p>
+          </div>
+        ) : null}
+        {remaining !== null && !s.game.paused && s.game.status === 'running' ? <ClockRing remaining={remaining} frac={frac} label={clock!.label} speed={s.game.speed} /> : null}
+        <button className="rounded-full border border-white/15 px-3 py-1 text-xs text-muted hover:text-parchment" onClick={toggleSound}>
+          {soundOn ? '🔊 Sound on' : '🔈 Sound off'}
+        </button>
+      </div>
+    </header>
+  );
+}
+
+function ClockRing({ remaining, frac, label, speed }: { remaining: number; frac: number | null; label: string; speed: number }) {
+  const r = 44;
+  const c = 2 * Math.PI * r;
+  const urgent = remaining < 30_000;
+  return (
+    <div className="flex items-center gap-3">
+      <div className="relative h-[clamp(4rem,6.5vw,8rem)] w-[clamp(4rem,6.5vw,8rem)]">
+        <svg viewBox="0 0 100 100" className="h-full w-full -rotate-90">
+          <circle cx="50" cy="50" r={r} fill="none" stroke="rgb(255 255 255 / 0.1)" strokeWidth="5" />
+          {frac !== null ? (
+            <circle
+              cx="50"
+              cy="50"
+              r={r}
+              fill="none"
+              stroke={urgent ? '#d03a4f' : '#d4a64a'}
+              strokeWidth="5"
+              strokeLinecap="round"
+              strokeDasharray={c}
+              strokeDashoffset={c * (1 - frac)}
+              style={{ transition: 'stroke-dashoffset 1s linear' }}
+            />
+          ) : null}
+        </svg>
+        <span className={`absolute inset-0 grid place-items-center font-mono text-[clamp(0.9rem,1.5vw,1.9rem)] tabular-nums ${urgent ? 'text-traitor' : ''}`}>{formatRemaining(remaining)}</span>
+      </div>
+      <p className="max-w-[9rem] text-[clamp(0.7rem,0.9vw,1.1rem)] uppercase leading-tight tracking-[0.2em] text-muted">
+        {label}
+        {speed > 1 ? <span className="block text-gold">⏩ {speed}×</span> : null}
+      </p>
+    </div>
+  );
+}
+
+/** Which countdown matters right now. */
+function clockOf(s: ViewerState): { start: string | null; end: string; label: string } | null {
+  const st = s.step;
+  if (st?.kind === 'ROUNDTABLE') {
+    if (st.phase === 'debate' && st.votingOpensAt) return { start: null, end: st.votingOpensAt, label: 'until voting' };
+    if (st.phase === 'farewell' && st.revealRoleAt) return { start: null, end: st.revealRoleAt, label: 'last words' };
+    if (st.phase !== 'voting') return null;
+  }
+  if (st?.kind === 'MORNING' && !st.announced) return null;
+  if (st?.kind === 'MINIGAME' && (st.phase === 'briefing' || st.status === 'done')) return null;
+  if (!s.game.closesAt) return null;
+  const label = st?.kind === 'NIGHT' ? 'until dawn' : st?.kind === 'ROUNDTABLE' ? 'to vote' : 'left';
+  return { start: s.game.openedAt, end: s.game.closesAt, label };
+}
+
+function Footer({ s }: { s: ViewerState }) {
+  const lobby = s.game.status === 'lobby';
+  const next = s.game.steps[s.game.stepIndex + 1];
+  const aid = aidOf(s);
+  const roster = s.players.filter((p) => p.publicStatus !== 'removed' && p.publicStatus !== 'pending');
+  const showNext = !!next && !s.outcome && !lobby;
+  // The voting ring already seats everyone still in, so the strip would only crowd it.
+  const voting = s.step?.kind === 'ROUNDTABLE' && s.step.phase === 'voting';
+  return (
+    <footer className="relative z-10 px-[3vw] pb-[2.2vh]">
+      {!lobby && !s.outcome && !voting ? (
+        <div className="mb-[1.6vh] flex flex-wrap items-end justify-center gap-x-[1.4vw] gap-y-2">
+          {roster.map((p) => {
+            const out = p.publicStatus === 'banished' || p.publicStatus === 'murdered';
+            return (
+              <div key={p.id} className="flex w-[clamp(3.2rem,5vw,6.5rem)] flex-col items-center gap-1 text-center">
+                <div className="relative">
+                  <Face p={p} size="clamp(1.8rem,2.6vw,3.4rem)" dim={out} />
+                  {out ? <span className="absolute -right-1 -top-1 text-[clamp(0.7rem,1vw,1.2rem)]">{p.publicStatus === 'murdered' ? '🗡️' : '⚖️'}</span> : null}
+                </div>
+                <span className={`w-full truncate text-[clamp(0.65rem,0.9vw,1.1rem)] ${out ? 'text-muted line-through decoration-white/30' : ''}`}>{p.name}</span>
+                {out && p.revealedRole ? (
+                  <span className={`text-[clamp(0.55rem,0.7vw,0.9rem)] font-bold uppercase tracking-wider ${p.revealedRole === 'traitor' ? 'text-traitor' : 'text-faithful'}`}>{p.revealedRole}</span>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+      {aid || showNext ? (
+        <div className="tv-glass flex items-center justify-between gap-6 px-[1.6vw] py-[1.2vh]">
+          <p className={`${BODY} min-w-0`}>
+            {aid ? (
+              <>
+                <span className="mr-3 text-[0.75em] uppercase tracking-[0.3em] text-gold">📱 On your phone</span>
+                {aid}
+              </>
+            ) : null}
+          </p>
+          {showNext ? (
+            <p className="shrink-0 text-[clamp(0.75rem,1vw,1.25rem)] uppercase tracking-[0.25em] text-muted">
+              Next: <span className="text-parchment">{stepLabel(next)}</span>
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+    </footer>
+  );
+}
+
+/** One plain line: what everyone should be doing on their phone right now. */
+function aidOf(s: ViewerState): string | null {
+  if (s.game.status === 'lobby' || s.outcome) return null;
+  const st = s.step;
+  if (s.gate) {
+    const next = s.game.steps[s.game.stepIndex + 1]?.kind;
+    const what = st?.kind === 'NIGHT' ? 'for the next day' : next === 'ROUNDTABLE' ? 'for the round table' : next === 'NIGHT' ? 'for nightfall' : next === 'MINIGAME' ? 'for the mission' : 'to continue';
+    return `When you’re ready, tap “Ready ${what}”. We move on when everyone has.`;
+  }
+  switch (st?.kind) {
+    case 'INTRO':
+      return 'Read the welcome and tap “I’m ready”.';
+    case 'RULES':
+      return 'Read the rules and tap “I understand”.';
+    case 'ROLE_REVEAL':
+      return 'Shield your screen and look at your role. Then tap “I’ve seen my role”.';
+    case 'MINIGAME':
+      if (st.phase === 'briefing') return 'Read the briefing: your team, the rules and what’s at stake. Then tap “I’m ready”.';
+      if (st.status === 'done') return 'Mission over. Check the result.';
+      return st.module === 'challenge' ? 'Put your phones down. This one happens in the room.' : 'Play on your phone. Talk it through in your team chat.';
+    case 'ROUNDTABLE':
+      switch (st.phase) {
+        case 'briefing':
+          return 'Tap “Take my seat” when you’re at the table.';
+        case 'debate':
+          return st.discussion ? 'Discuss. When you’ve heard enough, tap “I’m ready to begin voting”.' : 'Discuss. Voting opens on your phones when the clock runs out.';
+        case 'voting':
+          return 'Choose who to banish and lock in your vote. Once it’s locked, it can’t change.';
+        case 'awaiting_reveal':
+        case 'revealing':
+          return 'Eyes up. The votes are read out one by one.';
+        case 'farewell': {
+          const name = s.players.find((p) => p.id === st.outcome?.banishedId)?.name ?? 'The banished player';
+          return `${name}: say your last words, then tap “Reveal who I am”.`;
+        }
+        default:
+          return null;
+      }
+    case 'NIGHT':
+      return st.ended ? null : 'Open your diary. Write down your hunches. Say nothing.';
+    case 'MORNING':
+      return st.announced ? 'Open the morning letter on your phone.' : null;
+    case 'ENDGAME_DECISION':
+      return st.result ? null : 'Vote on your phone: end the game, or banish again. Everyone must choose to end.';
+    default:
+      return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The stage
+// ---------------------------------------------------------------------------
+
+function Stage({ s, now }: { s: ViewerState; now: number }) {
+  if (s.game.status === 'lobby') return <Lobby s={s} />;
+  if (s.outcome) return <Finale s={s} />;
   const st = s.step;
   switch (st?.kind) {
-    case 'ROUNDTABLE':
-      return <Roundtable rt={st} byId={byId} />;
-    case 'NIGHT':
-      return <p className="text-center font-display text-7xl text-muted">🌙 Night falls</p>;
-    case 'MORNING': {
-      const v = byId(st.victimId);
+    case 'INTRO':
       return (
-        <div className="text-center">
-          {v ? (
-            <>
-              <div className="flex justify-center">
-                <Avatar p={v} size={140} />
-              </div>
-              <p className="mt-4 font-display text-6xl">{v.name} was murdered</p>
-              {v.revealedRole ? <p className="mt-2 text-3xl text-muted">They were {v.revealedRole === 'traitor' ? 'a traitor' : 'faithful'}</p> : null}
-            </>
-          ) : (
-            <p className="font-display text-6xl">Everyone survived the night</p>
-          )}
-        </div>
+        <Scene eyebrow="Welcome" title={`Welcome to ${s.game.name}`}>
+          <Lines
+            lines={[
+              `Among you ${s.game.traitorCount === 1 ? 'is one traitor' : `are ${s.game.traitorCount ?? 'some'} traitors`}.`,
+              'By night, they murder. By day, they sit beside you and lie.',
+              'The Faithful have one weapon: the round table.',
+            ]}
+          />
+          <Pips count={st.ackCount} total={st.total} label="ready" />
+        </Scene>
       );
-    }
-    case 'MINIGAME': {
-      if (st.phase === 'briefing' || !st.view) {
-        return (
-          <div className="text-center">
-            <p className="text-3xl uppercase tracking-[0.3em] text-gold">Mission {st.ordinal}</p>
-            <p className="mt-2 font-display text-7xl">{st.name}</p>
-            <p className="mx-auto mt-6 max-w-5xl text-2xl leading-snug text-muted">{st.description}</p>
-            <div className="mt-8 flex flex-wrap justify-center gap-6 text-2xl">
-              {st.teams.map((t) => (
-                <div key={t.id} className="rounded-2xl bg-panel px-5 py-3">
-                  <p className="font-display text-3xl">{t.name}</p>
-                  <p className="text-muted">{t.memberIds.map((id) => byId(id)?.name).filter(Boolean).join(', ')}</p>
-                </div>
-              ))}
-            </div>
-            {st.briefing ? (
-              <p className="mt-8 text-3xl">
-                {st.briefing.readyIds.length}/{st.briefing.requiredIds.length} ready
-              </p>
-            ) : null}
-          </div>
-        );
-      }
-      if (st.module === 'challenge') {
-        const v = st.view as { title: string; instructions: string; seconds: number; timerEndsAt: string | null; results: Array<{ teamId: string; won: boolean | null }> };
-        const left = v.timerEndsAt && now ? new Date(v.timerEndsAt).getTime() - now : null;
-        return (
-          <div className="text-center">
-            <p className="font-display text-6xl text-gold">{v.title}</p>
-            <p className="mx-auto mt-4 max-w-4xl text-3xl leading-snug">{v.instructions}</p>
-            <p className="mt-8 font-mono text-[9rem] leading-none tabular-nums">{left === null ? formatRemaining(v.seconds * 1000) : left > 0 ? formatRemaining(left) : 'Time!'}</p>
-            <div className="mt-6 flex flex-wrap justify-center gap-4 text-3xl">
-              {v.results.map((r) => (
-                <span key={r.teamId} className="rounded-2xl bg-panel px-5 py-2">
-                  {st.teams.find((t) => t.id === r.teamId)?.name}: {r.won === null ? '…' : r.won ? 'won' : 'lost'}
-                </span>
-              ))}
-            </div>
-          </div>
-        );
-      }
-      const summary = ((st.view as { summary?: Array<Record<string, unknown>> }).summary ?? []) as Array<Record<string, unknown> & { teamId: string }>;
+    case 'RULES':
       return (
-        <div>
-          <p className="font-display text-6xl">{st.name}</p>
-          <div className="mt-6 grid grid-cols-[repeat(auto-fit,minmax(16rem,1fr))] gap-4">
-            {st.teams.map((t) => {
-              const sm = summary.find((x) => x.teamId === t.id);
-              const res = st.result?.teams.find((x) => x.teamId === t.id);
-              return (
-                <div key={t.id} className="rounded-2xl bg-panel p-5">
-                  <p className="font-display text-3xl text-gold">{t.name}</p>
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {t.memberIds.map((id) => {
-                      const p = byId(id);
-                      return p ? <Avatar key={id} p={p} size={44} /> : null;
-                    })}
-                  </div>
-                  <p className="mt-3 text-2xl">{res ? (st.result?.winnerTeamId === t.id ? `🏆 ${res.score} points · a shield` : `${res.score} points`) : teamProgress(sm)}</p>
+        <Scene eyebrow="How it works" title="The rules of the castle">
+          <div className="mt-[3vh] grid w-full grid-cols-5 gap-[1.2vw]">
+            {[
+              ['🎯', 'Missions', 'Win as a team. One winner secretly gets a shield against murder.'],
+              ['🕯️', 'Round table', 'Discuss, vote, banish. The banished reveal who they were.'],
+              ['🌙', 'Night', 'The traitors murder. They must all agree.'],
+              ['✉️', 'Recruitment', 'Left alone, the last traitor must recruit: join, or die.'],
+              ['⚖️', 'The endgame', 'Everyone must agree to end it. One traitor left, and they win.'],
+            ].map(([icon, t, d], i) => (
+              <div key={t} className="tv-glass tv-in flex flex-col items-center gap-2 p-[1.4vw] text-center" style={{ animationDelay: `${0.25 + i * 0.18}s` }}>
+                <span className="text-[clamp(2rem,3.4vw,4.2rem)]">{icon}</span>
+                <p className="font-display text-[clamp(1.1rem,1.7vw,2.2rem)] text-gold">{t}</p>
+                <p className="text-[clamp(0.85rem,1.1vw,1.4rem)] leading-snug text-stone-300">{d}</p>
+              </div>
+            ))}
+          </div>
+          <Pips count={st.ackCount} total={st.total} label="understand" />
+        </Scene>
+      );
+    case 'ROLE_REVEAL':
+      return (
+        <Scene eyebrow="The roles are dealt" title="Look at your phone. Only your phone.">
+          <div className="tv-candle my-[3vh] text-[clamp(5rem,10vw,12rem)]">✉️</div>
+          <Lines lines={['Shield the screen. Read it once.', 'Then look up, and smile as if nothing has changed.']} />
+          <Pips count={st.ackCount} total={st.total} label="have seen their role" />
+        </Scene>
+      );
+    case 'MINIGAME':
+      return <Mission s={s} st={st} now={now} />;
+    case 'ROUNDTABLE':
+      return <Roundtable s={s} rt={st} />;
+    case 'NIGHT':
+      return <Night s={s} ended={st.ended} />;
+    case 'MORNING':
+      return <Morning s={s} m={st} now={now} />;
+    case 'ENDGAME_DECISION':
+      return <Endgame s={s} st={st} />;
+    default:
+      return <Scene eyebrow="" title={s.game.steps[s.game.stepIndex] ? stepLabel(s.game.steps[s.game.stepIndex]!) : ''} />;
+  }
+}
+
+function Scene({ eyebrow, title, children }: { eyebrow: string; title: string; children?: React.ReactNode }) {
+  return (
+    <div className="flex w-full flex-col items-center">
+      {eyebrow ? <p className={EYEBROW}>{eyebrow}</p> : null}
+      <h1 className={`${HEADLINE} mt-[1.6vh]`}>{title}</h1>
+      {children}
+    </div>
+  );
+}
+
+/** Narration, one line after another. */
+function Lines({ lines, delay = 0.5, step = 1.4 }: { lines: string[]; delay?: number; step?: number }) {
+  return (
+    <div className="mt-[2.4vh] flex max-w-[75vw] flex-col gap-[1.2vh]">
+      {lines.map((l, i) => (
+        <p key={i} className={`${NARRATION} tv-in`} style={{ animationDelay: `${delay + i * step}s` }}>
+          {l}
+        </p>
+      ))}
+    </div>
+  );
+}
+
+function Lobby({ s }: { s: ViewerState }) {
+  const origin = typeof window === 'undefined' ? '' : window.location.origin.replace(/^https?:\/\//, '');
+  const joined = s.players.filter((p) => p.publicStatus !== 'removed');
+  return (
+    <div className="flex w-full flex-col items-center">
+      <p className={EYEBROW}>Tonight, at the castle</p>
+      <h1 className={`${HEADLINE} mt-[1.6vh]`}>{s.game.name}</h1>
+      <p className={`${NARRATION} mt-[2vh]`}>Some of you are not who you say you are.</p>
+      <div className="tv-glass mt-[4vh] flex items-center gap-[3vw] px-[3vw] py-[3vh]">
+        <div className="text-left">
+          <p className="text-[clamp(0.8rem,1.1vw,1.4rem)] uppercase tracking-[0.3em] text-muted">On your phone, open</p>
+          <p className="font-display text-[clamp(1.4rem,2.6vw,3.2rem)]">{origin}</p>
+        </div>
+        <div className="text-left">
+          <p className="text-[clamp(0.8rem,1.1vw,1.4rem)] uppercase tracking-[0.3em] text-muted">and enter the code</p>
+          <p className="font-mono text-[clamp(3rem,7vw,8.5rem)] leading-none tracking-[0.25em] text-gold">{s.game.code}</p>
+        </div>
+      </div>
+      <div className="mt-[4vh] flex max-w-[85vw] flex-wrap justify-center gap-[1.2vw]">
+        {joined.map((p) => (
+          <div key={p.id} className="tv-pop flex flex-col items-center gap-1">
+            <Face p={p} size="clamp(2.6rem,4.2vw,5.4rem)" dim={p.publicStatus === 'pending'} />
+            <span className="text-[clamp(0.75rem,1vw,1.3rem)]">{p.name}</span>
+          </div>
+        ))}
+      </div>
+      <p className={`${BODY} mt-[2vh] text-muted`}>{joined.length} at the table</p>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Missions
+// ---------------------------------------------------------------------------
+
+const PERCENT = new Set(['quiz_relay', 'atlas_relay', 'history_relay', 'timeline', 'year_guess']);
+
+function Mission({ s, st, now }: { s: ViewerState; st: MiniGameStepView; now: number }) {
+  const byId = byIdOf(s);
+  const quick = MISSION_QUICK[st.module] ?? [st.description];
+  if (st.phase === 'briefing') {
+    return (
+      <Scene eyebrow={`Mission ${st.ordinal}`} title={st.name}>
+        <div className="mt-[3vh] grid w-full grid-cols-3 gap-[1.4vw]">
+          {quick.map((q, i) => (
+            <div key={i} className="tv-glass tv-in flex items-start gap-[1vw] p-[1.4vw]" style={{ animationDelay: `${0.3 + i * 0.25}s` }}>
+              <span className="font-display text-[clamp(1.8rem,3vw,3.8rem)] leading-none text-gold">{i + 1}</span>
+              <p className={`${BODY} text-stone-200`}>{q}</p>
+            </div>
+          ))}
+        </div>
+        <p className={`${NARRATION} tv-in mt-[2.6vh] not-italic`} style={{ animationDelay: '1.2s' }}>
+          <span className="mr-3">{st.prize === 'shortlist' ? '🎯' : st.prize === 'shield' ? '🛡️' : '🏆'}</span>
+          {prizeLine(st.prize)}
+        </p>
+        <Teams s={s} st={st} />
+        {st.briefing ? <ReadyMeter s={s} ready={st.briefing.readyIds} required={st.briefing.requiredIds} label="ready" /> : null}
+      </Scene>
+    );
+  }
+  if (st.module === 'challenge' && !st.result) {
+    const v = st.view as { title: string; instructions: string; seconds: number; timerEndsAt: string | null; results: Array<{ teamId: string; won: boolean | null }> };
+    const left = v.timerEndsAt && now ? new Date(v.timerEndsAt).getTime() - now : null;
+    return (
+      <Scene eyebrow={`Mission ${st.ordinal} · in the room`} title={v.title}>
+        <p className={`${NARRATION} mt-[2vh] max-w-[70vw] not-italic`}>{v.instructions}</p>
+        <p className="mt-[3vh] font-mono text-[clamp(5rem,13vw,15rem)] leading-none tabular-nums">{left === null ? formatRemaining(v.seconds * 1000) : left > 0 ? formatRemaining(left) : 'Time!'}</p>
+        <div className="mt-[3vh] flex flex-wrap justify-center gap-[1.4vw]">
+          {v.results.map((r) => (
+            <span key={r.teamId} className="tv-glass px-[1.6vw] py-[1vh] font-display text-[clamp(1.2rem,2vw,2.6rem)]">
+              {st.teams.find((t) => t.id === r.teamId)?.name}: {r.won === null ? '…' : r.won ? '🏆 won' : 'lost'}
+            </span>
+          ))}
+        </div>
+      </Scene>
+    );
+  }
+  const summary = ((st.view as { summary?: Array<Record<string, unknown>> } | null)?.summary ?? []) as Array<Record<string, unknown> & { teamId: string }>;
+  const result = st.result;
+  const winner = result?.winnerTeamId ? st.teams.find((t) => t.id === result.winnerTeamId) : undefined;
+  const unit = PERCENT.has(st.module) ? '%' : ' pts';
+  return (
+    <div className="flex w-full flex-col items-center">
+      <p className={EYEBROW}>
+        Mission {st.ordinal} · {st.name}
+      </p>
+      {result ? (
+        <>
+          <h1 className={`${HEADLINE} mt-[1.6vh]`}>{winner ? `${winner.name} win` : 'No team made it'}</h1>
+          <p className={`${NARRATION} mt-[1.6vh]`}>
+            {winner
+              ? st.prize === 'shortlist'
+                ? `The ${winner.name} will now choose three names. Tonight, the traitors must pick one of them.`
+                : st.prize === 'shield'
+                  ? 'One of them now holds a shield. Only they know who.'
+                  : 'Pride, and nothing more.'
+              : 'Nobody reached the target. Nobody is protected tonight.'}
+            {result.tiebreak ? ` (A tie on points: ${result.tiebreak.by === 'time' ? 'they finished first' : 'settled by a draw'}.)` : ''}
+          </p>
+        </>
+      ) : null}
+      <div className={`mt-[3.2vh] grid w-full gap-[1.6vw] ${result ? '' : 'grid-cols-[minmax(0,1fr)_minmax(0,2.2fr)]'}`}>
+        {!result ? (
+          <div className="tv-glass flex flex-col gap-[1.4vh] p-[1.6vw]">
+            <p className="text-[clamp(0.75rem,1vw,1.25rem)] uppercase tracking-[0.3em] text-gold">The rules</p>
+            {quick.map((q, i) => (
+              <p key={i} className={`${BODY} text-stone-200`}>
+                <span className="mr-2 font-display text-gold">{i + 1}.</span>
+                {q}
+              </p>
+            ))}
+            <p className={`${BODY} mt-auto border-t border-white/10 pt-[1.4vh] text-muted`}>
+              {st.prize === 'shortlist' ? '🎯 ' : st.prize === 'shield' ? '🛡️ ' : ''}
+              {prizeLine(st.prize)}
+            </p>
+          </div>
+        ) : null}
+        <div className="grid auto-rows-fr gap-[1.2vw]" style={{ gridTemplateColumns: `repeat(${Math.min(st.teams.length, result ? 4 : 2)}, minmax(0, 1fr))` }}>
+          {st.teams.map((t) => {
+            const sm = summary.find((x) => x.teamId === t.id);
+            const res = result?.teams.find((x) => x.teamId === t.id);
+            const pct = res && unit === '%' ? res.score : typeof sm?.percent === 'number' ? sm.percent : null;
+            const won = result?.winnerTeamId === t.id;
+            return (
+              <div key={t.id} className={`tv-glass flex flex-col gap-[1vh] p-[1.4vw] ${won ? 'border-gold shadow-[0_0_3vw_rgb(212_166_74/0.35)]' : ''}`}>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-display text-[clamp(1.3rem,2.2vw,2.8rem)] text-gold">
+                    {won ? '🏆 ' : ''}
+                    {t.name}
+                  </p>
+                  <p className="font-display text-[clamp(1.6rem,3vw,3.8rem)] tabular-nums">{res ? `${res.score}${unit}` : teamProgress(sm)}</p>
                 </div>
-              );
+                <div className="flex flex-wrap gap-[0.5vw]">
+                  {t.memberIds.map((id) => {
+                    const p = byId(id);
+                    return p ? <Face key={id} p={p} size="clamp(1.8rem,2.8vw,3.6rem)" /> : null;
+                  })}
+                </div>
+                {pct !== null ? (
+                  <div className="mt-auto h-[0.9vh] min-h-1.5 rounded-full bg-white/10">
+                    <div className={`h-full rounded-full ${won ? 'bg-gold' : 'bg-gold/60'} transition-all duration-700`} style={{ width: `${Math.max(2, Math.min(100, pct))}%` }} />
+                  </div>
+                ) : null}
+                {res ? <p className="text-[clamp(0.75rem,1vw,1.2rem)] text-muted">{res.success ? 'Reached the target' : 'Missed the target'}</p> : null}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      <GateMeter s={s} label="ready to move on" />
+    </div>
+  );
+}
+
+function Teams({ s, st }: { s: ViewerState; st: MiniGameStepView }) {
+  const byId = byIdOf(s);
+  return (
+    <div className="mt-[3vh] flex flex-wrap justify-center gap-[1.4vw]">
+      {st.teams.map((t, i) => (
+        <div key={t.id} className="tv-glass tv-in px-[1.6vw] py-[1.4vh]" style={{ animationDelay: `${1.5 + i * 0.2}s` }}>
+          <p className="font-display text-center text-[clamp(1.2rem,2vw,2.6rem)] text-gold">{t.name}</p>
+          <div className="mt-2 flex flex-wrap justify-center gap-[0.6vw]">
+            {t.memberIds.map((id) => {
+              const p = byId(id);
+              return p ? (
+                <div key={id} className="flex w-[clamp(3rem,4.6vw,6rem)] flex-col items-center gap-1">
+                  <Face p={p} size="clamp(1.8rem,2.8vw,3.6rem)" />
+                  <span className="w-full truncate text-center text-[clamp(0.65rem,0.9vw,1.1rem)]">{p.name}</span>
+                </div>
+              ) : null;
             })}
           </div>
         </div>
-      );
-    }
-    case 'ENDGAME_DECISION':
-      return (
-        <div className="text-center">
-          <p className="font-display text-6xl">End the game, or banish again?</p>
-          {st.result ? (
-            <p className="mt-6 text-4xl">
-              {st.result.end} end · {st.result.cont} continue → <b className="text-gold">{st.result.decision === 'end' ? 'The game ends' : 'The game goes on'}</b>
-            </p>
-          ) : (
-            <p className="mt-6 text-3xl text-muted">
-              {st.votedIds.length}/{st.eligibleVoterIds.length} have decided
-            </p>
-          )}
-        </div>
-      );
-    default:
-      return <p className="text-center font-display text-5xl text-muted">{s.game.steps[s.game.stepIndex] ? stepLabel(s.game.steps[s.game.stepIndex]!) : ''}</p>;
-  }
+      ))}
+    </div>
+  );
 }
 
 function teamProgress(sm: Record<string, unknown> | undefined): string {
   if (!sm) return '';
-  if (sm.done === true) return 'Finished';
   if (typeof sm.percent === 'number') return `${sm.percent}%`;
+  if (sm.done === true) return 'Finished';
   if (typeof sm.correct === 'number') return `${sm.correct}/${sm.answered} right`;
-  if (typeof sm.points === 'number') return `${sm.points} points`;
-  if (typeof sm.pool === 'number') return `Pool ${sm.pool}`;
+  if (typeof sm.points === 'number') return `${sm.points} pts`;
   if (sm.solved === true) return 'Cracked';
   if (sm.failed === true) return 'Failed';
   if (typeof sm.attemptsLeft === 'number') return `${sm.attemptsLeft} tries left`;
   return '';
 }
 
-function Roundtable({ rt, byId }: { rt: RoundtableView; byId: (id: string | null) => PublicPlayer | undefined }) {
+// ---------------------------------------------------------------------------
+// The round table
+// ---------------------------------------------------------------------------
+
+function Roundtable({ s, rt }: { s: ViewerState; rt: RoundtableView }) {
+  const byId = byIdOf(s);
   const round = rt.rounds[rt.rounds.length - 1]!;
-  if (rt.phase === 'briefing') {
-    return (
-      <div className="text-center">
-        <p className="text-3xl uppercase tracking-[0.4em] text-gold">🕯️ Round table {rt.ordinal} 🕯️</p>
-        <p className="mt-4 font-display text-7xl">{rt.isFinal || rt.endgameNext ? 'The final round table' : 'Take your seats'}</p>
-        <p className="mt-6 text-3xl text-muted">The traitors are among you.</p>
-        {rt.briefing ? (
-          <p className="mt-8 text-3xl">
-            {rt.briefing.readyIds.length}/{rt.briefing.requiredIds.length} seated
+  switch (rt.phase) {
+    case 'briefing': {
+      const { title, lines, tally } = roundtableSpeech(s, rt);
+      return (
+        <div className="flex w-full flex-col items-center">
+          <p className={`${EYEBROW} tv-candle`}>🕯️ Round table {rt.ordinal} 🕯️</p>
+          <h1 className={`${HEADLINE} mt-[1.6vh]`}>{title}</h1>
+          <Lines lines={lines} delay={0.8} step={2.2} />
+          {tally ? (
+            <p className={`${BODY} tv-in mt-[2.4vh] text-muted`} style={{ animationDelay: `${0.8 + lines.length * 2.2}s` }}>
+              {tally}
+            </p>
+          ) : null}
+          {rt.briefing ? <ReadyMeter s={s} ready={rt.briefing.readyIds} required={rt.briefing.requiredIds} label="seated" /> : null}
+        </div>
+      );
+    }
+    case 'debate':
+      return (
+        <div className="flex w-full flex-col items-center">
+          <p className={`${EYEBROW} tv-candle`}>🕯️ Round table {rt.ordinal} 🕯️</p>
+          <h1 className={`${HEADLINE} mt-[1.6vh]`}>The time has come to discuss</h1>
+          <Lines lines={['Who do you trust?', 'Who do you want to hear more from?', 'The time for discussion is now. We vote shortly.']} delay={0.6} step={1.6} />
+          {rt.discussion ? <ReadyMeter s={s} ready={rt.discussion.readyIds} required={rt.discussion.requiredIds} label="ready to vote" /> : null}
+          {s.shortlist?.names && s.shortlist.status !== 'used' ? <ShortlistStrip s={s} /> : null}
+        </div>
+      );
+    case 'voting':
+      return (
+        <div className="flex w-full flex-col items-center">
+          <p className={EYEBROW}>{round.round > 1 ? 'A tie' : `Round table ${rt.ordinal}`}</p>
+          <h1 className={`${HEADLINE} mt-[1.2vh]`}>{round.round > 1 ? 'Vote again' : 'Cast your votes'}</h1>
+          <p className={`${NARRATION} mt-[1.2vh]`}>
+            {round.allowedTargets ? `Only ${round.allowedTargets.map((id) => byId(id)?.name).join(' or ')} can be banished now.` : 'In secret. Locked in. No changing your mind.'}
           </p>
-        ) : null}
-      </div>
-    );
+          <SeatRing s={s} rt={rt} />
+        </div>
+      );
+    case 'awaiting_reveal':
+      return (
+        <Scene eyebrow={`Round table ${rt.ordinal}`} title="Every vote is in">
+          <Lines lines={['The votes will now be read, one by one.', 'Watch their faces.']} />
+        </Scene>
+      );
+    case 'revealing':
+      return <Reveal s={s} rt={rt} />;
+    case 'farewell':
+      return <Farewell s={s} rt={rt} />;
+    case 'done':
+      return <Verdict s={s} rt={rt} />;
   }
-  if (rt.phase === 'debate' || rt.phase === 'voting' || rt.phase === 'awaiting_reveal') {
-    return (
-      <div className="text-center">
-        <p className="font-display text-6xl">{rt.phase === 'debate' ? 'The round table: discuss' : round.round > 1 ? 'Revote' : 'The round table'}</p>
-        <p className="mt-6 text-3xl text-muted">
-          {round.votedIds.length}/{rt.eligibleVoterIds.length} have voted
-        </p>
-        <div className="mt-4 flex flex-wrap justify-center gap-2">
-          {round.votedIds.map((id) => {
-            const p = byId(id);
-            return p ? <Avatar key={id} p={p} size={48} /> : null;
-          })}
+}
+
+/** Seats around an oval table; a seat lights up when its player locks in (never who for). */
+function SeatRing({ s, rt }: { s: ViewerState; rt: RoundtableView }) {
+  const byId = byIdOf(s);
+  const round = rt.rounds.at(-1)!;
+  const seats = rt.eligibleVoterIds.map((id) => byId(id)).filter(Boolean) as PublicPlayer[];
+  const n = seats.length;
+  return (
+    <div className="relative mt-[3vh] h-[44vh] w-[min(80vw,130vh)]">
+      <div className="absolute inset-[18%_14%] rounded-[50%] border border-gold/30 bg-[radial-gradient(ellipse_at_center,#3a2a18_0%,#1c140c_70%)] shadow-[inset_0_0_4vw_rgb(0_0_0/0.7),0_0_4vw_rgb(212_166_74/0.12)]" />
+      <div className="absolute inset-0 grid place-items-center">
+        <div className="text-center">
+          <p className="font-display text-[clamp(2.4rem,5vw,6rem)] leading-none">
+            {round.votedIds.length}
+            <span className="text-muted">/{rt.eligibleVoterIds.length}</span>
+          </p>
+          <p className="text-[clamp(0.75rem,1vw,1.3rem)] uppercase tracking-[0.3em] text-muted">locked in</p>
         </div>
       </div>
-    );
-  }
+      {seats.map((p, i) => {
+        const a = (i / n) * 2 * Math.PI - Math.PI / 2;
+        const locked = round.votedIds.includes(p.id);
+        const tied = round.allowedTargets?.includes(p.id);
+        return (
+          <div
+            key={p.id}
+            className="absolute flex w-[8vw] -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-1 text-center"
+            style={{ left: `${50 + 46 * Math.cos(a)}%`, top: `${50 + 44 * Math.sin(a)}%` }}
+          >
+            <div className="relative">
+              <Face p={p} size="clamp(2.4rem,4vw,5rem)" ring={tied ? 'blood' : locked ? 'gold' : undefined} dim={!locked && !tied} />
+              {locked ? <span className="tv-pop absolute -bottom-1 -right-1 text-[clamp(0.9rem,1.4vw,1.8rem)]">🔒</span> : null}
+            </div>
+            <span className={`w-full truncate text-[clamp(0.7rem,1vw,1.3rem)] ${locked ? '' : 'text-muted'}`}>{p.name}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function Reveal({ s, rt }: { s: ViewerState; rt: RoundtableView }) {
+  const byId = byIdOf(s);
+  const round = rt.rounds.at(-1)!;
+  const last = round.revealed.at(-1);
   const tally = new Map<string, number>();
   for (const v of round.revealed) if (v.targetId) tally.set(v.targetId, (tally.get(v.targetId) ?? 0) + 1);
+  const rows = [...tally.entries()].sort((a, b) => b[1] - a[1]);
   const max = Math.max(1, ...tally.values());
-  const last = round.revealed.at(-1);
+  const voter = byId(last?.voterId);
+  const target = byId(last?.targetId);
   return (
-    <div className="grid grid-cols-2 gap-10">
-      <div className="flex flex-col items-center justify-center">
+    <div className="grid w-full grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] items-center gap-[4vw]">
+      <div className="flex flex-col items-center">
+        <p className={EYEBROW}>
+          {round.round > 1 ? 'The revote' : 'The votes'} · {round.revealed.length} of {round.revealTotal ?? '?'}
+        </p>
         {last ? (
-          <div key={round.revealed.length} className="flip-in flex items-center gap-6 rounded-3xl bg-panel p-8">
-            {byId(last.voterId) ? <Avatar p={byId(last.voterId)!} size={96} /> : null}
-            <span className="text-5xl text-muted">→</span>
-            {byId(last.targetId) ? <Avatar p={byId(last.targetId)!} size={96} /> : <span className="text-3xl">no vote</span>}
+          <div key={round.revealed.length} className="tv-flip mt-[3vh] flex w-full items-center justify-center gap-[2.4vw]">
+            <div className="flex flex-col items-center gap-2">
+              {voter ? <Face p={voter} size="clamp(4rem,8vw,10rem)" /> : null}
+              <p className="font-display text-[clamp(1.2rem,2.2vw,2.8rem)]">{voter?.name}</p>
+            </div>
+            <div className="flex flex-col items-center">
+              <span className="text-[clamp(0.8rem,1.1vw,1.4rem)] uppercase tracking-[0.35em] text-muted">votes for</span>
+              <span className="font-display text-[clamp(2rem,4vw,5rem)] leading-none text-gold">→</span>
+            </div>
+            <div className="flex flex-col items-center gap-2">
+              {target ? <Face p={target} size="clamp(5rem,10vw,13rem)" ring="blood" /> : <span className="text-[clamp(1.5rem,3vw,3.5rem)]">no one</span>}
+              <p className="font-display text-[clamp(1.6rem,3.2vw,4rem)]">{target?.name ?? 'Abstained'}</p>
+            </div>
           </div>
-        ) : null}
-        {rt.outcome ? (
-          <p className="mt-8 text-center font-display text-5xl">
-            {rt.outcome.banishedId ? `${byId(rt.outcome.banishedId)?.name} is banished` : 'Nobody is banished'}
-            {rt.outcome.role ? <span className="block text-3xl text-muted">They were {rt.outcome.role === 'traitor' ? 'a traitor' : 'faithful'}</span> : null}
-          </p>
         ) : (
-          <p className="mt-6 text-2xl text-muted">
-            {round.revealed.length}/{round.revealTotal ?? '?'} votes shown
-          </p>
+          <p className={`${NARRATION} tv-breathe mt-[6vh]`}>The first vote…</p>
         )}
       </div>
-      <ul className="flex flex-col gap-3">
-        {[...tally.entries()]
-          .sort((a, b) => b[1] - a[1])
-          .map(([id, n]) => {
-            const p = byId(id);
-            return (
-              <li key={id} className="flex items-center gap-3">
-                {p ? <Avatar p={p} size={44} /> : null}
-                <div className="h-10 rounded-lg bg-blood/70 transition-all duration-500" style={{ width: `${(n / max) * 70}%` }} />
-                <span className="text-3xl">{n}</span>
-              </li>
-            );
-          })}
+      <ul className="flex flex-col gap-[1.4vh]">
+        {rows.map(([id, n], i) => {
+          const p = byId(id);
+          return (
+            <li key={id} className="flex items-center gap-[1vw]">
+              {p ? <Face p={p} size="clamp(2rem,3.2vw,4rem)" ring={i === 0 ? 'blood' : undefined} /> : null}
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[clamp(0.85rem,1.2vw,1.5rem)]">{p?.name}</p>
+                <div className="mt-1 h-[1.4vh] min-h-2 rounded-full bg-white/10">
+                  <div className="h-full rounded-full bg-gradient-to-r from-blood to-traitor transition-all duration-700" style={{ width: `${(n / max) * 100}%` }} />
+                </div>
+              </div>
+              <span className="w-[3vw] text-right font-display text-[clamp(1.4rem,2.6vw,3.2rem)] tabular-nums">{n}</span>
+            </li>
+          );
+        })}
       </ul>
+    </div>
+  );
+}
+
+function Farewell({ s, rt }: { s: ViewerState; rt: RoundtableView }) {
+  const p = byIdOf(s)(rt.outcome?.banishedId);
+  return (
+    <div className="tv-spot flex w-full flex-col items-center py-[2vh]">
+      <p className={EYEBROW}>{rt.outcome?.method === 'random' ? 'Fate has decided' : 'The table has decided'}</p>
+      {p ? <Face p={p} size="clamp(7rem,15vw,19rem)" className="tv-pop mt-[3vh]" /> : null}
+      <h1 className={`${HEADLINE} mt-[2.4vh]`}>{p?.name}</h1>
+      <p className={`${NARRATION} mt-[1vh] not-italic text-traitor`}>has been banished</p>
+      <p className={`${NARRATION} tv-breathe mt-[4vh]`}>Their last words…</p>
+    </div>
+  );
+}
+
+function Verdict({ s, rt }: { s: ViewerState; rt: RoundtableView }) {
+  const p = byIdOf(s)(rt.outcome?.banishedId);
+  const role = rt.outcome?.role;
+  if (!rt.outcome?.banishedId || !p) {
+    return (
+      <Scene eyebrow={`Round table ${rt.ordinal}`} title="Nobody is banished">
+        <Lines lines={['The table could not agree.', 'Somewhere, the traitors are breathing a little easier.']} />
+        <GateMeter s={s} label="ready to move on" />
+      </Scene>
+    );
+  }
+  return (
+    <div className="flex w-full flex-col items-center">
+      <div className="flex items-center gap-[3vw]">
+        <Face p={p} size="clamp(5rem,10vw,13rem)" dim />
+        <div>
+          <p className="font-display text-[clamp(2rem,4vw,5rem)] leading-none">{p.name}</p>
+          <p className="mt-2 text-[clamp(1rem,1.6vw,2rem)] text-muted">was</p>
+        </div>
+      </div>
+      {role ? (
+        <p
+          className={`tv-flip mt-[3vh] font-display text-[clamp(4rem,11vw,14rem)] leading-none tracking-[0.06em] ${role === 'traitor' ? 'text-traitor [text-shadow:0_0_4vw_rgb(208_58_79/0.75)]' : 'text-faithful [text-shadow:0_0_4vw_rgb(91_141_239/0.6)]'}`}
+        >
+          {role === 'traitor' ? 'A TRAITOR' : 'FAITHFUL'}
+        </p>
+      ) : null}
+      <p className={`${NARRATION} tv-in mt-[3vh]`} style={{ animationDelay: '1.6s' }}>
+        {role === 'traitor'
+          ? 'The Faithful have caught a traitor. But are they the only one?'
+          : role === 'faithful'
+            ? 'An innocent has been banished. The traitors are still among you, and tonight, they will strike again.'
+            : 'They leave the castle with their secret.'}
+      </p>
+      <GateMeter s={s} label="ready to move on" />
+    </div>
+  );
+}
+
+function ShortlistStrip({ s }: { s: ViewerState }) {
+  const byId = byIdOf(s);
+  const names = s.shortlist?.names ?? [];
+  return (
+    <div className="tv-glass mt-[3vh] flex items-center gap-[1.6vw] px-[1.8vw] py-[1.4vh]">
+      <p className="text-[clamp(0.8rem,1.1vw,1.4rem)] uppercase tracking-[0.3em] text-gold">🎯 Tonight’s shortlist</p>
+      {names.map((id) => {
+        const p = byId(id);
+        return p ? (
+          <span key={id} className="flex items-center gap-2">
+            <Face p={p} size="clamp(1.8rem,2.8vw,3.6rem)" ring="blood" />
+            <span className="font-display text-[clamp(1rem,1.6vw,2rem)]">{p.name}</span>
+          </span>
+        ) : null;
+      })}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Night, morning, endgame, finale
+// ---------------------------------------------------------------------------
+
+function Night({ s, ended }: { s: ViewerState; ended: boolean }) {
+  if (ended) {
+    return (
+      <Scene eyebrow="Before dawn" title="The night is over">
+        <Lines lines={['Whatever was done in the dark is done.', 'Tomorrow, someone may not come down to breakfast.']} />
+        <GateMeter s={s} label="ready for the new day" />
+      </Scene>
+    );
+  }
+  return (
+    <div className="flex w-full flex-col items-center">
+      <div className="tv-candle text-[clamp(4.5rem,9vw,11rem)] leading-none">🌙</div>
+      <h1 className={`${HEADLINE} mt-[2vh]`}>Night falls</h1>
+      <Lines lines={['The castle sleeps.', 'Somewhere in the dark, the traitors are meeting.', 'Sleep with one eye open.']} delay={0.6} step={1.8} />
+      {s.shortlist?.activeTonight && s.shortlist.names ? <ShortlistStrip s={s} /> : null}
+    </div>
+  );
+}
+
+/** Matches MORNING_ARRIVAL_MS in the engine. */
+const ARRIVAL_MS = 1200;
+
+function Morning({ s, m, now }: { s: ViewerState; m: MorningView; now: number }) {
+  const byId = byIdOf(s);
+  if (!m.announced) {
+    const order = m.arrivalOrder ?? [];
+    const end = m.announceAt ? new Date(m.announceAt).getTime() : 0;
+    const shown = now ? order.filter((_, i) => now >= end - (order.length - i) * ARRIVAL_MS) : [];
+    return (
+      <div className="flex w-full flex-col items-center">
+        <p className={EYEBROW}>{m.variant === 'dawn' ? 'Dawn' : 'Morning'}</p>
+        <h1 className={`${HEADLINE} mt-[1.6vh]`}>Breakfast</h1>
+        <p className={`${NARRATION} mt-[1.6vh]`}>One by one, the survivors come down…</p>
+        <div className="mt-[4vh] flex min-h-[22vh] max-w-[85vw] flex-wrap content-center justify-center gap-[1.6vw]">
+          {shown.map((id) => {
+            const p = byId(id);
+            return p ? (
+              <div key={id} className="tv-pop flex w-[clamp(4rem,7vw,9rem)] flex-col items-center gap-2">
+                <Face p={p} size="clamp(3rem,5.5vw,7rem)" />
+                <span className="w-full truncate text-center text-[clamp(0.8rem,1.2vw,1.5rem)]">{p.name}</span>
+              </div>
+            ) : null;
+          })}
+        </div>
+        <p className={`${NARRATION} tv-breathe mt-[3vh]`}>{shown.length < order.length ? 'Who will walk through the door next?' : 'Is that everyone?'}</p>
+      </div>
+    );
+  }
+  const victim = byId(m.victimId);
+  if (!victim) {
+    return (
+      <Scene eyebrow={m.variant === 'dawn' ? 'Dawn' : 'Morning'} title="Everyone came down to breakfast">
+        <Lines lines={['Nobody was murdered in the night.', 'A failed plan? A shield? Or are the traitors simply playing a longer game?']} />
+        <GateMeter s={s} label="ready for the day" />
+      </Scene>
+    );
+  }
+  return (
+    <div className="flex w-full flex-col items-center">
+      <p className={EYEBROW}>{m.variant === 'dawn' ? 'Dawn' : 'Morning'}</p>
+      <div className="relative mt-[3vh]">
+        <Face p={victim} size="clamp(7rem,14vw,18rem)" dim className="tv-pop" />
+        <span className="tv-pop absolute -right-[1vw] -top-[1vw] text-[clamp(2.5rem,5vw,6rem)]" style={{ animationDelay: '0.8s' }}>
+          🗡️
+        </span>
+      </div>
+      <h1 className={`${HEADLINE} mt-[2.4vh]`}>{victim.name}</h1>
+      <p className={`${NARRATION} mt-[1vh] not-italic text-traitor`}>was murdered in the night</p>
+      {victim.revealedRole ? (
+        <p className={`${NARRATION} mt-[1.6vh]`}>They were {victim.revealedRole === 'traitor' ? 'a traitor' : 'Faithful'}.</p>
+      ) : (
+        <p className={`${NARRATION} tv-in mt-[2vh]`} style={{ animationDelay: '1.4s' }}>
+          Their seat at the table is empty. The traitors are still here.
+        </p>
+      )}
+      <GateMeter s={s} label="ready for the day" />
+    </div>
+  );
+}
+
+function Endgame({ s, st }: { s: ViewerState; st: EndgameView }) {
+  if (st.result) {
+    return (
+      <Scene eyebrow="The endgame" title={st.result.decision === 'end' ? 'You have chosen to end it' : 'The game goes on'}>
+        <p className={`${NARRATION} mt-[2vh] not-italic`}>
+          {st.result.end} to end · {st.result.cont} to continue
+        </p>
+        <p className={`${NARRATION} tv-in mt-[2vh]`} style={{ animationDelay: '1s' }}>
+          {st.result.decision === 'end' ? 'Now we find out whether you were right.' : 'Not everyone is convinced. Back to the round table.'}
+        </p>
+        <GateMeter s={s} label="ready" />
+      </Scene>
+    );
+  }
+  return (
+    <div className="flex w-full flex-col items-center">
+      <p className={EYEBROW}>The endgame</p>
+      <h1 className={`${HEADLINE} mt-[1.6vh]`}>End the game, or banish again?</h1>
+      <div className="mt-[4vh] grid w-full max-w-[80vw] grid-cols-2 gap-[3vw]">
+        <div className="tv-glass p-[2vw] text-center">
+          <p className="font-display text-[clamp(1.8rem,3.4vw,4.4rem)] text-gold">End</p>
+          <p className={`${BODY} mt-2 text-stone-300`}>Every survivor must choose this. If a single traitor is left, the traitors win it all.</p>
+        </div>
+        <div className="tv-glass p-[2vw] text-center">
+          <p className="font-display text-[clamp(1.8rem,3.4vw,4.4rem)] text-traitor">Banish again</p>
+          <p className={`${BODY} mt-2 text-stone-300`}>One doubter is enough. Back to the round table for another banishment.</p>
+        </div>
+      </div>
+      <ReadyMeter s={s} ready={st.votedIds} required={st.eligibleVoterIds} label="have decided" />
+    </div>
+  );
+}
+
+function Finale({ s }: { s: ViewerState }) {
+  const byId = byIdOf(s);
+  const o = s.outcome!;
+  const traitors = Object.entries(o.roles)
+    .filter(([, r]) => r.role === 'traitor' || r.originalRole === 'traitor')
+    .map(([id, r]) => ({ p: byId(id), recruited: r.originalRole !== 'traitor' }))
+    .filter((x): x is { p: PublicPlayer; recruited: boolean } => !!x.p);
+  return (
+    <div className="flex w-full flex-col items-center">
+      <p className={EYEBROW}>The game is over</p>
+      <h1 className={`${HEADLINE} mt-[1.6vh] ${o.winner === 'faithful' ? 'text-faithful' : 'text-traitor'}`}>{o.winner === 'faithful' ? 'The Faithful win' : 'The Traitors win'}</h1>
+      <p className={`${NARRATION} mt-[2vh]`}>{o.winner === 'faithful' ? 'Every traitor has been found.' : 'They hid in plain sight, and they got away with it.'}</p>
+      <p className={`${EYEBROW} tv-in mt-[5vh]`} style={{ animationDelay: '1.4s' }}>
+        The traitors were
+      </p>
+      <div className="mt-[2.4vh] flex flex-wrap justify-center gap-[3vw]">
+        {traitors.map(({ p, recruited }, i) => (
+          <div key={p.id} className="tv-flip flex flex-col items-center gap-2" style={{ animationDelay: `${2.4 + i * 1.6}s` }}>
+            <Face p={p} size="clamp(5rem,9vw,11rem)" ring="blood" />
+            <p className="font-display text-[clamp(1.4rem,2.6vw,3.2rem)]">{p.name}</p>
+            {recruited ? <p className="text-[clamp(0.75rem,1vw,1.2rem)] uppercase tracking-[0.3em] text-muted">recruited</p> : null}
+          </div>
+        ))}
+      </div>
+      {o.winners.length ? (
+        <p className={`${BODY} tv-in mt-[4vh] text-muted`} style={{ animationDelay: `${3 + traitors.length * 1.6}s` }}>
+          Winners: {o.winners.map((id) => byId(id)?.name).filter(Boolean).join(', ')}
+        </p>
+      ) : null}
     </div>
   );
 }

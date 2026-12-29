@@ -42,6 +42,14 @@ const CUES: Record<string, Note[]> = {
     { f: 1047, t: 0.54, d: 0.7 },
   ],
   message: [{ f: 880, t: 0, d: 0.08, g: 0.12 }],
+  // the banished player's role: a low swell, then the verdict
+  unmask: [
+    { f: 98, t: 0, d: 1.2, type: 'triangle', g: 0.35 },
+    { f: 147, t: 0.6, d: 1.0, type: 'triangle', g: 0.3 },
+    { f: 196, t: 1.1, d: 1.6, type: 'sawtooth', g: 0.12 },
+  ],
+  // a soft knock as each survivor arrives for breakfast
+  gather: [{ f: 330, t: 0, d: 0.3, type: 'triangle', g: 0.25 }],
 };
 
 let ctx: AudioContext | null = null;
@@ -80,6 +88,12 @@ function forEvent(type: string) {
       return play('reveal');
     case 'PLAYER_BANISHED':
       return play('banish');
+    case 'ROLE_REVEALED':
+      return play('unmask');
+    case 'MORNING_GATHERING':
+      return play('gather');
+    case 'NIGHT_ENDED':
+      return play('night');
     case 'MORNING_ANNOUNCEMENT':
       return play('morning');
     case 'SYNC_BUZZ':

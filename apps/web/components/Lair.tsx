@@ -43,7 +43,9 @@ export function Lair({ s, g }: { s: ViewerState; g: GameHook }) {
         <PlayerPicker players={targets} selected={night.picks[kind][s.me!.id] ?? null} onPick={(id) => pick(kind, id)} disabled={!lair.canAct} marks={all} />
         <p className={`mt-2 rounded-lg p-2 text-center text-sm ${consensus ? 'bg-traitor/25 text-traitor' : 'bg-black/30 text-muted'}`}>
           {consensus
-            ? `You all agree on ${byId(consensus)?.name}. It happens when night ends.`
+            ? night.recruitOnly
+              ? `You have chosen ${byId(consensus)?.name}. The ultimatum goes out when night ends.`
+              : `You all agree on ${byId(consensus)?.name}. It happens when night ends.`
             : 'No agreement yet. If you don’t all pick the same person, nothing happens.'}
         </p>
       </div>
@@ -73,7 +75,7 @@ export function Lair({ s, g }: { s: ViewerState; g: GameHook }) {
           </Title>
         </Card>
       ) : null}
-      {night ? (
+      {night && !night.recruitOnly ? (
         <Card className="border-traitor/40">
           <Title
             sub={
@@ -87,7 +89,14 @@ export function Lair({ s, g }: { s: ViewerState; g: GameHook }) {
           {picker('murder')}
         </Card>
       ) : null}
-      {night?.recruitEnabled ? (
+      {night?.recruitOnly ? (
+        <Card className="border-traitor/60">
+          <Title sub="Tonight there is no murder. Choose one Faithful to recruit. In the morning they get an ultimatum: join you, or be murdered. If you don’t choose by the end of the night, the game chooses for you.">
+            You are the last traitor
+          </Title>
+          {picker('recruit')}
+        </Card>
+      ) : night?.recruitEnabled ? (
         <Card className="border-traitor/40">
           <Title sub="Also choose one Faithful to invite into the lair. They will decide in the morning.">Recruit</Title>
           {picker('recruit')}

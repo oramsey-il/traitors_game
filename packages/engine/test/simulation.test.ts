@@ -30,10 +30,11 @@ describe('property: random configurations', () => {
         fc.integer({ min: 5, max: 20 }),
         fc.integer({ min: 1, max: 8 }),
         fc.boolean(),
-        fc.constantFrom('after_murder', 'instead_of_murder', 'off'),
+        fc.constantFrom('last_traitor', 'last_traitor', 'after_murder', 'instead_of_murder', 'off'),
         fc.constantFrom('end', 'continue_games_only'),
         fc.constantFrom('none', 'murder_target'),
-        (seed, players, days, nightOnDay1, recruitMode, onAll, onDecline) => {
+        fc.boolean(),
+        (seed, players, days, nightOnDay1, recruitMode, onAll, onDecline, playerPaced) => {
           const r = simulateGame({
             seed,
             players,
@@ -48,6 +49,7 @@ describe('property: random configurations', () => {
               endgame: { onAllTraitorsEliminated: onAll as 'end' },
               players: { max: 20 },
               rehearsal: { enabled: true, speed: 30 },
+              ...(playerPaced ? { schedule: { mode: 'player_paced' as const } } : {}),
             },
           });
           if (r.errors.length) throw new Error(r.errors.slice(0, 5).join('\n'));

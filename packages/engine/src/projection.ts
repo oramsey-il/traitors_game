@@ -5,6 +5,7 @@ import type {
   OutcomeView,
   PublicPlayer,
   PublicStepSummary,
+  ReadyView,
   Role,
   StepView,
   Viewer,
@@ -15,10 +16,15 @@ import { channelsFor } from './chat';
 import {
   advanceLabel,
   briefingRequired,
+  discussionReady,
+  gateOpen,
+  gateReadyIds,
+  gateRequired,
   inBriefing,
   isShortlistMission,
   miniGameViewerInfo,
   murderTargets,
+  paced,
   previewPlan,
   shortlistTonight,
   unanimousPick,
@@ -49,6 +55,8 @@ export function project(
   viewer: Viewer,
   opts: { serverNow: Date; lastSeq: number; verifyCommitment?: (canonical: string, salt: string) => string },
 ): ViewerState {
+  // While the survivors arrive for breakfast, the night's victim still looks alive to everyone.
+  s = maskGatheringVictim(s);
   const viewerId = viewer.kind === 'player' ? viewer.playerId : null;
   const me = viewerId ? player(s, viewerId) : undefined;
   const meVisible = me && me.status !== 'removed' ? me : undefined;
@@ -61,7 +69,7 @@ export function project(
 
   const revealedRole = (p: PlayerState): Role | null => {
     if (finished) return roleOf(s, p.id);
-    if (p.status === 'banished' && s.config.voting.revealRoleOnBanish) return p.eliminatedRole;
+    if (p.status === 'banished' && s.config.voting.revealRoleOnBanish && p.roleRevealed !== false) return p.eliminatedRole;
     if (p.status === 'murdered' && s.config.voting.revealRoleOnMurder) return p.eliminatedRole;
     if (meVisible && p.id === meVisible.id) return myRole;
     if (traitorIds && traitorIds.includes(p.id)) return 'traitor';
@@ -125,6 +133,8 @@ export function project(
       aliveCount: s.players.filter(isAlive).length,
       commitmentHash: s.commitment?.hash ?? null,
       oneDay: s.config.days === 1,
+      paced: paced(s),
+      theatre: !!s.theatre,
     },
     me: meVisible
       ? {
@@ -136,7 +146,7 @@ export function project(
           role: myRole,
           isGhost: isGhost(meVisible),
           canVote: isAlive(meVisible) && votingOpen && s.status === 'running',
-          pendingOffer: pendingOffer ? { id: pendingOffer.id, expiresAt: pendingOffer.expiresAt! } : null,
+          pendingOffer: pendingOffer ? { id: pendingOffer.id, expiresAt: pendingOffer.expiresAt!, ultimatum: !!pendingOffer.ultimatum } : null,
         }
       : null,
     players,
@@ -148,6 +158,7 @@ export function project(
           .map((t) => ({ id: t.id, text: t.text, status: t.status, checkAt: t.checkAt, reward: t.reward }))
       : null,
     myShield: !!meVisible && (s.shields ?? []).some((x) => x.playerId === meVisible.id),
+    gate: gateOpen(s) ? readyView(gateReadyIds(s), gateRequired(s), meVisible ?? null) : null,
     shortlist: shortlistView(s, meVisible ?? null),
     traitors: traitorIds,
     channels: meVisible ? channelsFor(s, meVisible.id) : [],
@@ -190,6 +201,8 @@ function stepView(s: GameState, me: PlayerState | null): StepView | null {
         kind: 'ROUNDTABLE',
         phase: rt.phase,
         briefing: briefingView(s, me, rt.briefingEndsAt ?? null),
+        discussion: rt.phase === 'debate' && paced(s) ? readyView(discussionReady(s), eligibleVoterIds(s), me) : null,
+        revealRoleAt: rt.phase === 'farewell' ? (rt.revealRoleAt ?? null) : null,
         ordinal: s.steps.filter((x) => x.kind === 'ROUNDTABLE' && x.idx <= st.idx).length,
         isFinal: !later.some((x) => x.kind === 'ROUNDTABLE'),
         endgameNext: later[0]?.kind === 'ENDGAME_DECISION',
@@ -204,11 +217,24 @@ function stepView(s: GameState, me: PlayerState | null): StepView | null {
     }
     case 'NIGHT': {
       const traitor = !!me && isAlive(me) && roleOf(s, me.id) === 'traitor';
-      return { kind: 'NIGHT', recruitNight: traitor ? (s.night?.recruitEnabled ?? false) : null };
+      return {
+        kind: 'NIGHT',
+        recruitNight: traitor ? (s.night?.recruitEnabled ?? false) : null,
+        recruitOnly: traitor ? !!s.night?.recruitOnly : null,
+        ended: !!s.night?.ended,
+      };
     }
     case 'MORNING': {
       const m = s.morning && s.morning.stepIdx === st.idx ? s.morning : null;
-      return { kind: 'MORNING', variant: st.variant === 'dawn' ? 'dawn' : 'morning', victimId: m?.victimId ?? null, announced: true };
+      const announced = !m || m.announced !== false;
+      return {
+        kind: 'MORNING',
+        variant: st.variant === 'dawn' ? 'dawn' : 'morning',
+        victimId: announced ? (m?.victimId ?? null) : null,
+        announced,
+        arrivalOrder: m?.arrivalOrder ? [...m.arrivalOrder] : null,
+        announceAt: announced ? null : (m?.announceAt ?? null),
+      };
     }
     case 'MINIGAME': {
       const mg = s.minigame;
@@ -255,6 +281,23 @@ function stepView(s: GameState, me: PlayerState | null): StepView | null {
   }
 }
 
+function maskGatheringVictim(s: GameState): GameState {
+  const m = s.morning;
+  const st = currentStep(s);
+  if (st?.kind !== 'MORNING' || !m || m.stepIdx !== st.idx || m.announced !== false || !m.victimId) return s;
+  const id = m.victimId;
+  return {
+    ...s,
+    players: s.players.map((p) =>
+      p.id === id && p.status === 'murdered' ? { ...p, status: 'alive' as const, eliminatedAtStep: null, eliminatedBy: null, eliminatedRole: null } : p,
+    ),
+  };
+}
+
+function readyView(ready: string[], required: string[], me: PlayerState | null): ReadyView {
+  return { readyIds: ready.filter((id) => required.includes(id)), requiredIds: [...required], iAmReady: !!me && ready.includes(me.id) };
+}
+
 function briefingView(s: GameState, me: PlayerState | null, endsAt: string | null): BriefingView | null {
   if (!inBriefing(s)) return null;
   const ready = s.acks[String(s.stepIndex)] ?? [];
@@ -292,7 +335,8 @@ function lairView(s: GameState, me: PlayerState, traitorIds: string[]): LairView
       ? {
           stepIndex: night.stepIdx,
           recruitEnabled: night.recruitEnabled,
-          murderTargets: murderTargets(s),
+          recruitOnly: !!night.recruitOnly,
+          murderTargets: night.recruitOnly ? [] : murderTargets(s),
           shortlistOnly: shortlistTonight(s),
           picks: { murder: only(night.picks.murder), recruit: only(night.picks.recruit) },
           consensus: {
@@ -342,6 +386,6 @@ function hostView(s: GameState) {
     advanceLabel: advanceLabel(s),
     canStartReveal: st?.kind === 'ROUNDTABLE' && s.roundtable?.phase === 'awaiting_reveal' && s.status === 'running',
     ackCount: st && ackSteps.includes(st.kind) ? (s.acks[String(st.idx)] ?? []).length : inBriefing(s) ? (s.acks[String(s.stepIndex)] ?? []).filter((id) => briefingRequired(s).includes(id)).length : null,
-    scheduleMode: s.config.rehearsal.enabled ? ('relative' as const) : s.config.schedule.mode,
+    scheduleMode: s.config.schedule.mode !== 'player_paced' && s.config.rehearsal.enabled ? ('relative' as const) : s.config.schedule.mode,
   };
 }

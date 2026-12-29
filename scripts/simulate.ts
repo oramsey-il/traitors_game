@@ -10,7 +10,9 @@ const reasons: Record<string, number> = {};
 for (let seed = 1; seed <= games; seed++) {
   const players = 5 + (seed % 16);
   const days = 1 + (seed % 7);
-  const r = simulateGame({ seed, players, leakChecksEvery: 200, config: { name: 'Sim', days, rehearsal: { enabled: true, speed: 30 } } });
+  // Every third game is player-paced.
+  const schedule = seed % 3 === 0 ? { schedule: { mode: 'player_paced' as const } } : {};
+  const r = simulateGame({ seed, players, leakChecksEvery: 200, config: { name: 'Sim', days, rehearsal: { enabled: true, speed: 30 }, ...schedule } });
   stats.commands += r.commands;
   if (r.errors.length) {
     stats.errors++;

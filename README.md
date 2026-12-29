@@ -53,6 +53,42 @@ Both can be switched off in the lobby settings.
 - **Secret missions:** everyone alive gets one when the first mission starts, so having one proves nothing. About half the players get a second one at a later mission; nobody gets more than two. The game checks each one by itself, either when that mission ends ("make sure your team wins this mission") or at the next round table ("vote to banish X", "get at least N people to vote for X", "make sure nobody votes for X", "vote for the same person as X", "get no more than one vote against you"). You must still be alive when it is checked.
 - **Rewards:** a Faithful who succeeds gets a true clue about a living traitor: how one traitor voted at the round table, which team one traitor was on in the last mission, or "at least one of A, B and C is a traitor". A traitor who succeeds learns who holds a shield (or that nobody does).
 
+## Pacing: timed or player-paced
+
+Pick **Player-paced (everyone taps Ready)** under Pacing in the lobby to let the room set the speed. In this mode:
+
+- The game starts once every player has tapped through the intro, the rules and their role.
+- Each mission and round table starts when everyone taps Ready on its launch page.
+- Voting closes, and the reveal starts, as soon as every living player has locked in a vote.
+- Missions keep their clock. The night is a fixed length; when it runs out, picks lock and every phone shows "I'm ready for the next day". The murder only takes effect once everyone has tapped it, so nothing is visible before breakfast.
+- Every gate shows who is ready and who we're waiting for. The host can move on at any time from Host controls, so one absent phone can't stall the room.
+
+The timed formats work as before.
+
+## Round table theatre
+
+New games, in both pacing modes, use these (switch off with "Theatre" in the lobby settings):
+
+- **Discussion before voting.** Once everyone is seated, every phone says "The time has come to discuss…". In a timed game voting opens after a third of the round table's time (at least 20 seconds); a multi-day schedule with its own voting time keeps that time. In a player-paced game everyone taps "I'm ready to begin voting".
+- **Locked-in votes.** You choose, then lock in; a locked vote can't change.
+- **Last words and the reveal.** The banished player's name goes up first, with a pause for their last words. They tap "Reveal who I am" and their role appears on every screen at once. Timed games reveal it by themselves after 30 seconds; the host can force it. The game can only end after the reveal.
+- **Breakfast.** In the morning the survivors "arrive" one by one on the table screen (about 1.2 seconds each) before the news. Whoever doesn't come down was murdered.
+
+## Recruiting (last traitor)
+
+The default recruitment rule is now **When one traitor is left (ultimatum)**:
+
+- If a banishment leaves exactly one traitor and a night still comes before the endgame vote, that night is a recruit night: there is no murder.
+- The last traitor picks a Faithful to recruit. If they don't pick, the game picks a living Faithful at random.
+- The chosen player gets an ultimatum: join the traitors or be murdered. Saying no, or letting the offer run out, means murder.
+- If two or more traitors remain, nobody is recruited. Nobody is recruited once the endgame has started, meaning no night is left before the endgame vote, or the players have already voted to continue.
+
+"Off" is still available in the lobby. Games saved with the older recruitment rules keep them.
+
+## The table screen
+
+Open `/table/<CODE>` on a TV or laptop: it's designed as the centre of the room. It narrates each stage and shows what to do "On your phone", with a countdown ring when a step is timed and a ready meter when it's player-paced. Missions show quick rules, the prize and live team scores. Round tables show the opening speech, discussion prompts, a ring of seats that light up as votes lock in, the vote-by-vote reveal, the farewell and the role reveal. Nights, breakfast, the endgame and the finale each have their own scene. The player strip along the bottom shows who is out and, once revealed, what they were.
+
 ## Launch pages
 
 Before every mission and every round table each phone shows a launch page, and everyone taps Ready. It starts by itself when every required player is ready (mission team members, or living voters), or when the host presses **Start now** in Host controls. A player marked inactive isn't waited for. In one-evening games the step's timer only starts when the launch page ends. In multi-day games the launch page ends by itself after 30 minutes, or before the next deadline.
@@ -96,6 +132,7 @@ npx tsx scripts/ui-smoke.ts http://localhost:3000 k ./shots   # drives the real 
 npx tsx scripts/mission-shots.ts http://localhost:3000 k ./shots   # each remote mission + table screen + chat
 npx tsx scripts/m3-shots.ts http://localhost:3000 k ./shots        # challenge, secret mission, shield result, buzz, plan editor, Diary, cover mode
 npx tsx scripts/width-check.ts http://localhost:3000 k ./shots     # every screen at 320px and 360px wide; fails if anything scrolls sideways
+npx tsx scripts/table-shots.ts http://localhost:3000 k ./shots    # a player-paced game played through; table screen (1920x1080) at every scene, plus phone shots
 ```
 
 ## Deploy (Railway)
@@ -149,6 +186,9 @@ apps/web          Next.js 16: thin API routes, mobile UI
 - **Roundtable in multi-day games** opens for discussion when the mission ends, and **voting** opens at the template's `roundtableOpens` (20:00). The host can open voting early.
 - **Continuing after the endgame** adds only a round table and another endgame vote, no mission (your feedback after the first game).
 - **Individual scoring as a percentage:** quiz-style missions, Timeline and Year Guess score each member's answers, and the team score is the percentage of the maximum, because teams can differ in size by one. Members who don't answer score nothing for that round. Targets: 50% quizzes, 40% Timeline, 30% Year Guess.
+- **Discussion length:** a third of the round table's time, at least 20 seconds and never more than a third of the time left. Votes lock in in every mode, not only player-paced.
+- **Ultimatum bots** accept 3 times in 4, so bot games still see recruits.
+- **Player-paced nights:** the murder resolves when everyone is ready for the day, not when the night clock runs out, so the gate's "ready" count can't give the victim away.
 - **Unvoted endgame:** an alive, active player who does not vote counts as not choosing END, so the game continues (bounded by `maxExtraLoops`).
 - **NYE preset day 4** times (game 19:00–20:00, round table 20:00–21:30, endgame by 23:00) are my guess. Change them in the lobby settings or the preset. In host-driven mode you press Advance anyway; deadlines are only a backstop.
 - **Traitor count** is shown publicly (in the lobby and the intro), as in the plan preview.

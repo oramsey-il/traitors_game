@@ -22,7 +22,8 @@ describe('generatePlan (multi-day)', () => {
       '3:MORNING', '3:MINIGAME', '3:ROUNDTABLE', '3:NIGHT',
       '4:MORNING', '4:MINIGAME', '4:ROUNDTABLE', '4:ENDGAME_DECISION',
     ]);
-    const plan = generatePlan(parseConfig({ name: 'x', days: 4 }), 9, AVAILABLE_MODULES);
+    const plan = generatePlan(parseConfig({ name: 'x', days: 4, recruitment: { mode: 'after_murder' } }), 9, AVAILABLE_MODULES);
+    expect(generatePlan(parseConfig({ name: 'x', days: 4 }), 9, AVAILABLE_MODULES).some((s) => s.recruitNight)).toBe(false);
     expect(plan.filter((s) => s.recruitNight).map((s) => s.day)).toEqual([3]);
     expect(checkViability(plan, 9, 2).aliveAtFinalRoundStart).toBe(5);
   });
@@ -33,7 +34,7 @@ describe('generatePlan (multi-day)', () => {
       '2:MINIGAME', '2:ROUNDTABLE', '2:NIGHT',
       '3:MORNING', '3:MINIGAME', '3:ROUNDTABLE', '3:ENDGAME_DECISION',
     ]);
-    const plan = generatePlan(parseConfig({ name: 'x', days: 3 }), 7, AVAILABLE_MODULES);
+    const plan = generatePlan(parseConfig({ name: 'x', days: 3, recruitment: { mode: 'after_murder' } }), 7, AVAILABLE_MODULES);
     expect(plan.find((s) => s.recruitNight)?.day).toBe(2);
     const v = checkViability(plan, 7, 2);
     expect(v.aliveAtFinalRoundStart).toBe(5);
@@ -72,7 +73,7 @@ describe('generatePlan (multi-day)', () => {
 describe('generatePlan (1-day)', () => {
   it('9 players: worked example (R = 2)', () => {
     expect(autoRounds(9, 2)).toBe(2);
-    const plan = generatePlan(parseConfig({ name: 'x', days: 1 }), 9, AVAILABLE_MODULES);
+    const plan = generatePlan(parseConfig({ name: 'x', days: 1, recruitment: { mode: 'after_murder' } }), 9, AVAILABLE_MODULES);
     expect(plan.map((s) => s.kind + (s.variant ? `(${s.variant})` : ''))).toEqual([
       'INTRO', 'RULES', 'ROLE_REVEAL', 'MINIGAME',
       'ROUNDTABLE', 'NIGHT', 'MORNING(dawn)',

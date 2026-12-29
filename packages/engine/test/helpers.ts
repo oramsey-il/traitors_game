@@ -26,9 +26,16 @@ export class Harness {
     this.now = start;
     const rng = seededRng(seed);
     this.ctx = { now: this.now, rng, sha256 };
-    // Launch pages and the shortlist change the flow; tests opt in to them explicitly.
-    const c = config as GameConfigInput & { advantages?: Record<string, unknown> };
-    config = { briefings: false, ...c, advantages: { shortlist: false, ...(c.advantages ?? {}) } } as GameConfigInput;
+    // Launch pages, the shortlist, the staged flow and last-traitor recruitment change the flow;
+    // tests opt in to them explicitly (older tests keep the scheduled recruitment night).
+    const c = config as GameConfigInput & { advantages?: Record<string, unknown>; recruitment?: Record<string, unknown> };
+    config = {
+      briefings: false,
+      theatre: false,
+      ...c,
+      advantages: { shortlist: false, ...(c.advantages ?? {}) },
+      recruitment: { mode: 'after_murder', ...(c.recruitment ?? {}) },
+    } as GameConfigInput;
     this.state = createGame({ id: 'g1', code: 'TESTGM', config, host: { id: this.hostId, name: 'Host', avatar: AV }, now: start });
   }
 

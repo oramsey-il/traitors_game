@@ -74,7 +74,8 @@ function fromSpec(s: StepSpec, oneDay: boolean): PlanStep {
 /** Recruitment nights: 'auto' = night of the second-last day; 1-day games: the last night. */
 export function markRecruitNights(config: GameConfigT, plan: PlanStep[]): PlanStep[] {
   const out = plan.map((s) => ({ ...s, recruitNight: false }));
-  if (config.recruitment.mode === 'off') return out;
+  // 'last_traitor' (the default) is not scheduled: a banishment triggers it (see engine.ts).
+  if (config.recruitment.mode === 'off' || config.recruitment.mode === 'last_traitor') return out;
   const nights = out.filter((s) => s.kind === 'NIGHT');
   if (nights.length === 0) return out;
   const oneDay = config.days === 1;

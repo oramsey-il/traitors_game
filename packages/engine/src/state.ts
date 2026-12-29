@@ -14,6 +14,8 @@ export interface PlayerState {
   eliminatedBy: 'vote' | 'murder' | 'removed' | null;
   /** Role at the moment of elimination (secret unless the config reveals it). */
   eliminatedRole: Role | null;
+  /** Banished players reveal their own role (false until they do). Undefined in older games = shown at once. */
+  roleRevealed?: boolean;
   joinedAt: string;
 }
 
@@ -45,7 +47,9 @@ export interface VoteRound {
 export interface RoundtableState {
   stepIdx: number;
   /** 'briefing': the launch page; everyone reads the scene and taps Ready before the talking starts. */
-  phase: 'briefing' | 'debate' | 'voting' | 'awaiting_reveal' | 'revealing' | 'done';
+  phase: 'briefing' | 'debate' | 'voting' | 'awaiting_reveal' | 'revealing' | 'farewell' | 'done';
+  /** 'farewell': the banished player's last words. Their role is revealed when they tap, at this time, or by the host. */
+  revealRoleAt?: string | null;
   /** Scheduled games only: when the briefing gives way to the round table by itself. */
   briefingEndsAt?: string | null;
   votingOpensAt: string | null;
@@ -57,6 +61,13 @@ export interface RoundtableState {
 export interface NightState {
   stepIdx: number;
   recruitEnabled: boolean;
+  /** The last traitor must recruit tonight instead of murdering (secret). */
+  recruitOnly?: boolean;
+  /**
+   * Player-paced games: the night's clock ran out, so the picks are locked; waiting for everyone to be
+   * ready. The murder itself happens when the day begins, so nothing gives it away before breakfast.
+   */
+  ended?: boolean;
   picks: { murder: Record<string, string | null>; recruit: Record<string, string | null> };
 }
 
@@ -68,6 +79,8 @@ export interface RecruitOffer {
   createdAt: string;
   expiresAt: string | null; // set when the morning opens
   respondedAt: string | null;
+  /** Join or be murdered: declining (or letting it expire) murders the target. */
+  ultimatum?: boolean;
 }
 
 export interface MorningState {
@@ -75,6 +88,12 @@ export interface MorningState {
   nightStepIdx: number;
   victimId: string | null;
   recruitTargetId: string | null;
+  /** Staged mornings: players arrive one by one, then the news is announced at this time. */
+  announceAt?: string | null;
+  /** False until the news is public. Undefined in older games = announced at once. */
+  announced?: boolean;
+  /** The order the living arrive in (public, shuffled). */
+  arrivalOrder?: string[];
 }
 
 export interface EndgameState {
@@ -206,6 +225,10 @@ export interface GameState {
   shields?: Shield[];
   /** The traitors' unanimous target was shielded last night (traitors only). */
   lastBlocked?: { nightStepIdx: number; targetId: string } | null;
+  /** Games created with the staged flow: discussion before voting, farewell reveals, staged mornings. */
+  theatre?: boolean;
+  /** A banishment left one traitor before the endgame: that night they must recruit (secret). */
+  forcedRecruit?: { nightStepIdx: number } | null;
   /** Latest synchronised buzz card (public). */
   lastBuzz?: { id: string; at: string; card: string | null } | null;
   idCounter: number;

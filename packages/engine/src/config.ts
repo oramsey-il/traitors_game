@@ -48,7 +48,11 @@ export const RELATIVE_DEFAULTS = {
 
 export const ScheduleConfig = z.object({
   timezone: z.string().default('Europe/London'),
-  mode: z.enum(['host_driven', 'scheduled', 'relative']).default('host_driven'),
+  /**
+   * player_paced: the players set the pace. Briefings, discussion, voting and the step after
+   * each result wait until everyone is ready; only missions and the night run on a clock.
+   */
+  mode: z.enum(['host_driven', 'scheduled', 'relative', 'player_paced']).default('host_driven'),
   startDate: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -131,7 +135,12 @@ export const GameConfig = z.object({
 
   recruitment: z
     .object({
-      mode: z.enum(['off', 'after_murder', 'instead_of_murder']).default('after_murder'),
+      /**
+       * last_traitor: when a banishment before the endgame leaves one traitor, that night they must
+       * recruit instead of murdering (an ultimatum: join or be murdered). The older scheduled modes
+       * are kept only so games created before this change still run.
+       */
+      mode: z.enum(['off', 'last_traitor', 'after_murder', 'instead_of_murder']).default('last_traitor'),
       nightDays: z.union([z.literal('auto'), z.array(z.number().int())]).default('auto'),
       onDecline: z.enum(['none', 'murder_target']).default('none'),
       offerTimeoutMinutes: z.number().int().min(1).default(600),
@@ -167,6 +176,8 @@ export const GameConfig = z.object({
 
   /** Launch pages before every mission and round table: rules and scene, and everyone taps Ready. */
   briefings: z.boolean().default(true),
+  /** Staged flow: discussion before voting, banished players reveal their own role, mornings arrive one by one. */
+  theatre: z.boolean().default(true),
 
   chat: ChatConfig.prefault({}),
   schedule: ScheduleConfig.prefault({}),

@@ -1,5 +1,5 @@
 import type { Command } from './engine';
-import { miniGameViewerInfo, murderTargets } from './engine';
+import { gateOpen, miniGameViewerInfo, murderTargets, paced } from './engine';
 import { getModule } from './minigames/registry';
 import { type Rng, pick } from './rng';
 import { type GameState, aliveFaithfulIds, aliveTraitorIds, alivePlayers, currentStep, inGame, isAlive, player, roleOf } from './state';
@@ -17,7 +17,20 @@ export function botCommand(s: GameState, botId: string, rng: Rng): Command | nul
   const traitor = roleOf(s, botId) === 'traitor';
 
   const offer = s.offers.find((o) => o.targetId === botId && o.status === 'pending' && o.expiresAt);
-  if (offer && isAlive(me)) return { type: 'RespondRecruitOffer', actorId: botId, offerId: offer.id, accept: rng.int(2) === 0 };
+  // Facing an ultimatum (join or be murdered), most bots join.
+  if (offer && isAlive(me)) return { type: 'RespondRecruitOffer', actorId: botId, offerId: offer.id, accept: rng.int(offer.ultimatum ? 4 : 2) !== 0 };
+
+  // A banished bot reveals its role after a moment's last words.
+  if (st.kind === 'ROUNDTABLE' && s.roundtable?.phase === 'farewell' && s.roundtable.outcome?.banishedId === botId) {
+    return rng.int(3) === 0 ? { type: 'RevealMyRole', actorId: botId, stepIndex: st.idx } : null;
+  }
+
+  // Player-paced: ready to begin voting, or ready to move on.
+  if (paced(s) && isAlive(me)) {
+    if (st.kind === 'ROUNDTABLE' && s.roundtable?.phase === 'debate' && !(s.acks[`${st.idx}:discuss`] ?? []).includes(botId) && rng.int(3) === 0)
+      return { type: 'Ack', actorId: botId, stepIndex: st.idx, stage: 'discuss' };
+    if (gateOpen(s) && !(s.acks[`${st.idx}:next`] ?? []).includes(botId) && rng.int(2) === 0) return { type: 'Ack', actorId: botId, stepIndex: st.idx, stage: 'next' };
+  }
 
   const sl = s.shortlist;
   if (sl && sl.status === 'choosing' && sl.memberIds.includes(botId) && isAlive(me)) {
@@ -53,7 +66,7 @@ export function botCommand(s: GameState, botId: string, rng: Rng): Command | nul
       const rt = s.roundtable;
       if (!rt || rt.phase !== 'voting' || !isAlive(me)) return null;
       const r = rt.rounds[rt.rounds.length - 1]!;
-      if (botId in r.votes && rng.int(10) !== 0) return null;
+      if (botId in r.votes) return null; // votes are locked in
       let targets = (r.allowedTargets ?? alivePlayers(s).map((p) => p.id)).filter((id) => id !== botId && isAlive(player(s, id)!));
       if (traitor) {
         const faithful = targets.filter((id) => roleOf(s, id) !== 'traitor');
@@ -63,12 +76,13 @@ export function botCommand(s: GameState, botId: string, rng: Rng): Command | nul
       return { type: 'CastVote', actorId: botId, round: r.round, targetId: pick(targets, rng) };
     }
     case 'NIGHT': {
-      if (!traitor || !isAlive(me) || !s.night) return null;
-      const faithful = murderTargets(s);
+      if (!traitor || !isAlive(me) || !s.night || s.night.ended) return null;
+      const faithful = s.night.recruitOnly ? aliveFaithfulIds(s) : murderTargets(s);
       if (faithful.length === 0) return null;
       const partners = aliveTraitorIds(s).filter((id) => id !== botId);
       for (const kind of ['murder', 'recruit'] as const) {
         if (kind === 'recruit' && !s.night.recruitEnabled) continue;
+        if (kind === 'murder' && s.night.recruitOnly) continue;
         const mine = s.night.picks[kind][botId];
         // Follow a human partner's pick first, so a person playing traitor with bots leads the murder.
         const humanPick = partners.filter((id) => !player(s, id)?.isBot).map((id) => s.night!.picks[kind][id]).find((x) => x);
