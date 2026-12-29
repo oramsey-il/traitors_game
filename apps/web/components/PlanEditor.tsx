@@ -76,7 +76,7 @@ export function PlanEditor({ s, g, onClose }: { s: ViewerState; g: GameHook; onC
                 {x.keep === undefined ? <span className="ml-1 text-xs text-gold">new</span> : null}
               </span>
               {multiDay ? (
-                <select className="input w-20 py-1 text-xs" value={x.day} onChange={(e) => update(i, { day: Number(e.target.value) })} aria-label="Day">
+                <select className="input w-20 py-1" value={x.day} onChange={(e) => update(i, { day: Number(e.target.value) })} aria-label="Day">
                   {Array.from({ length: Math.max(s.game.day + 6, x.day) }, (_, d) => d + 1)
                     .filter((d) => d >= s.game.day)
                     .map((d) => (
@@ -98,7 +98,7 @@ export function PlanEditor({ s, g, onClose }: { s: ViewerState; g: GameHook; onC
             </div>
             {x.kind === 'MINIGAME' ? (
               <select
-                className="input mt-1 py-1 text-xs"
+                className="input mt-1 py-1"
                 value={x.moduleChanged || x.keep === undefined ? (x.module ?? '') : '__keep'}
                 onChange={(e) => update(i, e.target.value === '__keep' ? { moduleChanged: false } : { module: e.target.value || null, moduleChanged: true })}
                 aria-label="Mission"

@@ -101,8 +101,34 @@ interface QuizView {
     locksAt: string | null;
     insight: string | null;
   } | null;
-  history: Array<{ question: string; teamAnswer: string | null; answer: string; correct: boolean }>;
-  summary: Array<{ teamId: string; answered: number; total: number; correct: number; done: boolean }>;
+  teamRight: number;
+  teamPossible: number;
+  history: Array<{ question: string; myAnswer: string | null; answer: string; correct: boolean; teamRight: number; teamSize: number }>;
+  summary: Summary[];
+}
+
+/** Per-team progress on the individually scored missions: right answers out of possible, as a share. */
+type Summary = { teamId: string; answered: number; total: number; correct: number; possible: number; percent: number; done: boolean };
+
+function TeamScores({ step, v }: { step: MiniGameStepView; v: { summary: Summary[] } }) {
+  return (
+    <div className="flex flex-wrap gap-2 text-xs text-muted">
+      {v.summary.map((t) => (
+        <span key={t.teamId} className="rounded-full bg-black/30 px-2 py-1">
+          {teamName(step, t.teamId)}: {t.percent}%{t.done ? ' ✓' : ''}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function ScoringNote({ right, possible, unit }: { right: number; possible: number; unit: string }) {
+  if (!possible) return null;
+  return (
+    <p className="text-center text-sm">
+      Your team so far: <b>{right}</b> of {possible} {unit} ({Math.round((100 * right) / possible)}%)
+    </p>
+  );
 }
 const LETTERS = ['A', 'B', 'C', 'D'];
 const QUIZ_LABEL = { trivia: 'Trivia', atlas: 'Atlas', history: 'History' } as const;
@@ -146,36 +172,31 @@ function QuizMission(props: Props) {
           </div>
           <p className="mt-2 text-center text-xs text-muted">
             {cur.answered}/{cur.teamSize} of your team answered.{' '}
-            {cur.myAnswer === null ? 'Nobody can see what anyone picked: agree in team chat.' : 'Locked in. Waiting for your team.'}
+            {cur.myAnswer === null ? 'Every right answer scores for your team. Confer in team chat before you lock in.' : 'Locked in. Waiting for your team.'}
           </p>
           <LockTimer at={cur.locksAt} g={g} />
         </div>
       ) : (
-        <p className="rounded-xl bg-black/25 p-4 text-center font-display text-xl">
-          Your team is done: {v.history.filter((h) => h.correct).length}/{v.history.length} right
-        </p>
+        <p className="rounded-xl bg-black/25 p-4 text-center font-display text-xl">Your team is done</p>
       )}
+      <ScoringNote right={v.teamRight} possible={v.teamPossible} unit="answers right" />
       {v.history.length ? (
         <ul className="flex flex-col gap-1 text-sm">
           {[...v.history].reverse().map((h, i) => (
             <li key={i} className="rounded-lg bg-black/20 px-3 py-2">
               <p className="text-muted">{h.question}</p>
               <p>
-                {h.correct ? '✅' : '❌'} {h.teamAnswer ?? 'No answer'}
+                {h.correct ? '✅' : '❌'} You: {h.myAnswer ?? 'no answer'}
                 {!h.correct ? <span className="text-muted"> · answer: {h.answer}</span> : null}
+              </p>
+              <p className="text-xs text-muted">
+                {h.teamRight}/{h.teamSize} of your team got it right
               </p>
             </li>
           ))}
         </ul>
       ) : null}
-      <div className="flex flex-wrap gap-2 text-xs text-muted">
-        {v.summary.map((t) => (
-          <span key={t.teamId} className="rounded-full bg-black/30 px-2 py-1">
-            {teamName(step, t.teamId)}: {t.correct}/{t.answered}
-            {t.done ? ' ✓' : ''}
-          </span>
-        ))}
-      </div>
+      <TeamScores step={step} v={v} />
     </div>
   );
 }
@@ -365,8 +386,10 @@ interface TimelineView {
     locksAt: string | null;
     insight: { id: string; text: string; year: string } | null;
   } | null;
-  history: Array<{ truth: Array<{ id: string; text: string; year: string }>; teamOrder: string[] | null; correctPlaces: number }>;
-  summary: Array<{ teamId: string; answered: number; total: number; correct: number; done: boolean }>;
+  teamRight: number;
+  teamPossible: number;
+  history: Array<{ truth: Array<{ id: string; text: string; year: string }>; mine: number | null; teamPlaces: number; teamPossible: number }>;
+  summary: Summary[];
 }
 
 function TimelineMission(props: Props) {
@@ -420,37 +443,29 @@ function TimelineMission(props: Props) {
             </button>
           ) : null}
           <p className="mt-2 text-center text-xs text-muted">
-            {cur.answered}/{cur.teamSize} of your team have locked in. Nobody can see anyone else’s order: agree it in team chat.
+            {cur.answered}/{cur.teamSize} of your team have locked in. Every event you place right scores for your team. Nobody sees anyone else’s order, so argue it out in team chat first.
           </p>
           <LockTimer at={cur.locksAt} g={g} />
         </div>
       ) : (
-        <p className="rounded-xl bg-black/25 p-4 text-center font-display text-xl">
-          Your team is done: {v.history.reduce((n, h) => n + h.correctPlaces, 0)}/{v.history.length * v.perRound} in the right place
-        </p>
+        <p className="rounded-xl bg-black/25 p-4 text-center font-display text-xl">Your team is done</p>
       )}
+      <ScoringNote right={v.teamRight} possible={v.teamPossible} unit="placements right" />
       {[...v.history].reverse().map((h, i) => (
         <div key={i} className="rounded-lg bg-black/20 px-3 py-2 text-sm">
           <p className="mb-1 text-muted">
-            Round {v.history.length - i}: {h.correctPlaces}/{v.perRound} in the right place
+            Round {v.history.length - i}: you placed {h.mine ?? 0}/{v.perRound} right · your team {h.teamPlaces}/{h.teamPossible}
           </p>
           <ol className="flex flex-col gap-0.5">
-            {h.truth.map((e, k) => (
+            {h.truth.map((e) => (
               <li key={e.id}>
                 <span className="font-mono text-gold">{e.year}</span> {e.text}
-                {h.teamOrder ? <span className={h.teamOrder[k] === e.text ? ' text-emerald-400' : ' text-muted'}>{h.teamOrder[k] === e.text ? ' ✓' : ''}</span> : null}
               </li>
             ))}
           </ol>
         </div>
       ))}
-      <div className="flex flex-wrap gap-2 text-xs text-muted">
-        {v.summary.map((t) => (
-          <span key={t.teamId} className="rounded-full bg-black/30 px-2 py-1">
-            {teamName(step, t.teamId)}: {t.correct * 2} pts{t.done ? ' ✓' : ''}
-          </span>
-        ))}
-      </div>
+      <TeamScores step={step} v={v} />
     </div>
   );
 }
@@ -463,8 +478,10 @@ interface YearView {
   teamId: string | null;
   bands: Array<[number, number]>;
   current: { index: number; total: number; text: string; myGuess: number | null; answered: number; teamSize: number; locksAt: string | null; insight: string | null } | null;
-  history: Array<{ text: string; year: string; teamGuess: string | null; points: number }>;
-  summary: Array<{ teamId: string; answered: number; total: number; correct: number; done: boolean }>;
+  teamRight: number;
+  teamPossible: number;
+  history: Array<{ text: string; year: string; myGuess: string | null; myPoints: number; teamPoints: number; teamPossible: number }>;
+  summary: Summary[];
 }
 
 const showYear = (y: number) => (y < 0 ? `${-y} BC` : String(y));
@@ -516,32 +533,30 @@ function YearGuessMission(props: Props) {
             </p>
           )}
           <p className="mt-2 text-center text-xs text-muted">
-            {cur.answered}/{cur.teamSize} guessed. Your team’s answer is the middle guess. Spot on 10 · within 2 years 7 · 5 years 5 · 10 years 3 · 25 years 1.
+            {cur.answered}/{cur.teamSize} guessed. Every guess scores for your team: spot on 10 · within 2 years 7 · 5 years 5 · 10 years 3 · 25 years 1. Confer in team chat first.
           </p>
           <LockTimer at={cur.locksAt} g={g} />
         </div>
       ) : (
-        <p className="rounded-xl bg-black/25 p-4 text-center font-display text-xl">Your team is done: {v.history.reduce((a, h) => a + h.points, 0)} points</p>
+        <p className="rounded-xl bg-black/25 p-4 text-center font-display text-xl">Your team is done</p>
       )}
+      <ScoringNote right={v.teamRight} possible={v.teamPossible} unit="points" />
       {v.history.length ? (
         <ul className="flex flex-col gap-1 text-sm">
           {[...v.history].reverse().map((h, i) => (
             <li key={i} className="rounded-lg bg-black/20 px-3 py-2">
               <p className="text-muted">{h.text}</p>
               <p>
-                <span className="font-mono text-gold">{h.year}</span> · your team said {h.teamGuess ?? 'nothing'} · <b>{h.points}</b> pts
+                <span className="font-mono text-gold">{h.year}</span> · you said {h.myGuess ?? 'nothing'} · <b>{h.myPoints}</b> pts
+              </p>
+              <p className="text-xs text-muted">
+                Your team: {h.teamPoints}/{h.teamPossible} points
               </p>
             </li>
           ))}
         </ul>
       ) : null}
-      <div className="flex flex-wrap gap-2 text-xs text-muted">
-        {v.summary.map((t) => (
-          <span key={t.teamId} className="rounded-full bg-black/30 px-2 py-1">
-            {teamName(step, t.teamId)}: {t.correct} pts{t.done ? ' ✓' : ''}
-          </span>
-        ))}
-      </div>
+      <TeamScores step={step} v={v} />
     </div>
   );
 }

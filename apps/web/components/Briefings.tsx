@@ -64,6 +64,11 @@ function Section({ icon, title, children }: { icon: string; title: string; child
 
 // ---------------------------------------------------------------------------
 // Mission briefing
+
+/** Missions where each player's own answers score for the team. */
+const INDIVIDUAL = new Set(['quiz_relay', 'atlas_relay', 'history_relay', 'timeline', 'year_guess']);
+/** Share of the team's possible score needed to succeed (kept in step with the engine modules). */
+const TARGET_PERCENT: Record<string, number> = { quiz_relay: 50, atlas_relay: 50, history_relay: 50, timeline: 40, year_guess: 30 };
 // ---------------------------------------------------------------------------
 
 export function MissionBriefing({ s, step, g, openTeamChat }: { s: ViewerState; step: MiniGameStepView; g: GameHook; openTeamChat: () => void }) {
@@ -80,6 +85,15 @@ export function MissionBriefing({ s, step, g, openTeamChat }: { s: ViewerState; 
       <Section icon="📜" title="How it works">
         {step.description}
       </Section>
+
+      {INDIVIDUAL.has(step.module) ? (
+        <Section icon="🤝" title="How your team wins">
+          <p>
+            Everyone answers for themselves, and <b>every right answer adds to your team’s score</b>. Nobody can see anyone else’s answers. The team’s advantage is the team
+            chat: share what you know, argue it out, then all lock in the answers you’ve agreed. A traitor on your team will try to talk you out of the right ones.
+          </p>
+        </Section>
+      ) : null}
 
       <Section icon="👥" title={mine ? `Your team: ${mine.name}` : 'The teams'}>
         {mine ? (
@@ -131,7 +145,8 @@ export function MissionBriefing({ s, step, g, openTeamChat }: { s: ViewerState; 
           <p>This mission is for pride. No shield is at stake.</p>
         )}
         <p className="mt-2 text-muted">
-          A team succeeds by reaching the mission’s target. The best-scoring successful team wins. If teams tie on points, the team that <b className="text-stone-200">finished first</b> wins. If they finished at the same moment, it’s drawn at random.
+          A team succeeds by reaching the mission’s target
+          {TARGET_PERCENT[step.module] ? <> (<b className="text-stone-200">{TARGET_PERCENT[step.module]}%</b> of everything it could score)</> : null}. The best-scoring successful team wins. If teams tie on points, the team that <b className="text-stone-200">finished first</b> wins. If they finished at the same moment, it’s drawn at random.
         </p>
       </Section>
 
@@ -269,7 +284,7 @@ export function RoundtableBriefing({ s, rt, g }: { s: ViewerState; rt: Roundtabl
               traitors are gone, the Faithful win. If even one traitor is left, the traitors win.
             </p>
             <p className="mt-1">
-              If anyone votes to <b>continue</b>, there is another mission, another round table and another banishment, and then you decide again. Vote to continue if you think a
+              If anyone votes to <b>continue</b>, you go straight to another round table and another banishment, and then you decide again. Vote to continue if you think a
               traitor is still among you.
             </p>
           </Section>

@@ -61,7 +61,7 @@ export function Notes({ s }: { s: ViewerState }) {
     <Card>
       <Title sub="Private to this phone.">Notes</Title>
       <textarea
-        className="input min-h-[55dvh] font-mono text-sm"
+        className="input min-h-[55dvh] font-mono"
         value={text}
         onChange={(e) => setText(e.target.value)}
         placeholder="Who said what, who voted for whom, who went quiet…"

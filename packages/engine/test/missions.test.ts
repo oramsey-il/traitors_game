@@ -1,3 +1,4 @@
+import { HISTORY_HARD } from '../src/content/history2';
 import { describe, expect, it } from 'vitest';
 import { MINIGAMES, type MiniGameModule, matchAnswer, normalise, seededRng } from '../src';
 import { QUIZ } from '../src/content/quiz';
@@ -127,6 +128,36 @@ describe.each(NEW)('%s', (id) => {
     const r = mod.onTick!(state, { now: new Date(now.getTime() + 30_000), rng, teams });
     expect(r).not.toBeNull();
     expect(mod.nextWake!(r!.state)).toBeNull();
+  });
+});
+
+describe('quiz: individual scoring', () => {
+  const mod = MINIGAMES.history_relay!;
+  it("each member's right answer scores; the team score is the share of right answers", () => {
+    const rng = seededRng(2);
+    const now = new Date();
+    let state = mod.setup({ participants, teams, rng, now, oneDay: true, usedContent: [] });
+    const ctx = { now, rng, teams };
+    const teamA = teams.find((t) => t.memberIds.includes('f1'))!;
+    const t = (state as { teams: Record<string, { perms: number[][]; questionIds: string[] }> }).teams[teamA.id]!;
+    const q = HISTORY_HARD.find((x) => x.id === t.questionIds[0])!;
+    const right = t.perms[0]!.indexOf(q.answer);
+    // Only f1 answers correctly; everyone else picks a wrong option.
+    for (const id of teamA.memberIds) {
+      const option = id === 'f1' ? right : (right + 1) % 4;
+      const r = mod.handleAction(state, byId.get(id)!, { type: 'answer', option }, ctx);
+      if ('error' in r) throw new Error(r.error);
+      state = r.state;
+    }
+    const v = mod.playerView(state, byId.get('f1')!, teams) as { history: Array<{ teamRight: number; teamSize: number; correct: boolean }>; teamRight: number; teamPossible: number };
+    expect(v.history[0]!.correct).toBe(true);
+    expect(v.history[0]!.teamRight).toBe(1);
+    expect(v.teamRight).toBe(1);
+    expect(v.teamPossible).toBe(teamA.memberIds.length);
+    const other = teamA.memberIds.find((id) => id !== 'f1')!;
+    const ov = mod.playerView(state, byId.get(other)!, teams) as { history: Array<{ correct: boolean; teamRight: number }> };
+    expect(ov.history[0]!.correct).toBe(false);
+    expect(ov.history[0]!.teamRight).toBe(1);
   });
 });
 

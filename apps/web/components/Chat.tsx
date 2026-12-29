@@ -108,11 +108,11 @@ export function ChatPane({ s, g, channel, compact = false }: { s: ViewerState; g
             return (
               <li key={m.id} className={`flex gap-2 ${mine ? 'flex-row-reverse' : ''}`}>
                 {p ? <Avatar p={p} size={28} /> : null}
-                <div className={`flex max-w-[78%] flex-col ${mine ? 'items-end' : 'items-start'}`}>
+                <div className={`flex min-w-0 max-w-[78%] flex-col ${mine ? 'items-end' : 'items-start'}`}>
                   <button
                     type="button"
                     onClick={() => setSelected(selected === m.id ? null : m.id)}
-                    className={`rounded-2xl px-3 py-1.5 text-left ${mine ? 'bg-gold/20' : mentioned ? 'bg-blood/30' : 'bg-panel'} ${selected === m.id ? 'ring-1 ring-gold' : ''}`}
+                    className={`max-w-full rounded-2xl px-3 py-1.5 text-left [overflow-wrap:anywhere] ${mine ? 'bg-gold/20' : mentioned ? 'bg-blood/30' : 'bg-panel'} ${selected === m.id ? 'ring-1 ring-gold' : ''}`}
                   >
                     {!mine ? (
                       <p className="text-xs font-semibold" style={{ color: p?.avatar.color }}>

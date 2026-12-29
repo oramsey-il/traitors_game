@@ -78,8 +78,12 @@ export function StepCard({ s, g, openChannel, openDiary }: { s: ViewerState; g: 
   );
 }
 
+/** Missions scored as a share of right answers, shown as a percentage. */
+const PERCENT_MISSIONS = new Set(['quiz_relay', 'atlas_relay', 'history_relay', 'timeline', 'year_guess']);
+
 function MissionResult({ step }: { step: MiniGameStepView }) {
   const r = step.result!;
+  const unit = PERCENT_MISSIONS.has(step.module) ? '%' : ' pts';
   const team = (id: string) => step.teams.find((t) => t.id === id)?.name ?? '?';
   const score = (id: string) => r.teams.find((t) => t.teamId === id)?.score ?? 0;
   const winner = r.winnerTeamId;
@@ -90,7 +94,8 @@ function MissionResult({ step }: { step: MiniGameStepView }) {
           .sort((a, b) => b.score - a.score)
           .map((t) => (
             <li key={t.teamId} className={`rounded-full px-2 py-1 ${t.teamId === winner ? 'bg-gold/25 text-gold' : 'bg-black/30 text-muted'}`}>
-              {team(t.teamId)}: {t.score} pts {t.success ? '✓' : '✗'}
+              {team(t.teamId)}: {t.score}
+              {unit} {t.success ? '✓' : '✗'}
             </li>
           ))}
       </ul>
@@ -101,7 +106,8 @@ function MissionResult({ step }: { step: MiniGameStepView }) {
           </p>
           {r.tiebreak ? (
             <p className="mt-1 text-sm text-muted">
-              {r.tiebreak.tiedIds.map(team).join(' and ')} tied on {score(winner)} points.{' '}
+              {r.tiebreak.tiedIds.map(team).join(' and ')} tied on {score(winner)}
+              {unit === '%' ? '%' : ' points'}.{' '}
               {r.tiebreak.by === 'time' ? `Team ${team(winner)} finished first, so they take it.` : 'They finished at the same moment, so it was drawn at random.'}
             </p>
           ) : null}
@@ -392,8 +398,8 @@ function Endgame({ s, eg, g }: { s: ViewerState; eg: EndgameView; g: GameHook })
           means the Faithful win; even one traitor left means the traitors win, and take it all.
         </p>
         <p className="mt-2">
-          <b>Banish again</b> if you think a traitor is still here. If even one of you chooses this, the game goes on: another mission, another round table and another
-          banishment, and then you decide again.
+          <b>Banish again</b> if you think a traitor is still here. If even one of you chooses this, the game goes straight to another round table and
+          another banishment, and then you decide again.
         </p>
         <p className="mt-2 text-muted">Nobody sees how anyone chose until everyone has decided, and then only the totals.</p>
       </div>

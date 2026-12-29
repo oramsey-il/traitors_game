@@ -1,19 +1,21 @@
 import { DATED, type DatedEvent } from '../content/dated';
 import { type Rng, shuffle } from '../rng';
-import { earliest, graceMs, locksAt, majority, roundReady, teamOf } from './common';
+import { earliest, graceMs, locksAt, majority, percent, permuteOthers, roundReady, teamOf } from './common';
 import type { MiniGameModule, ModuleEvent, ViewerInfo } from './types';
 
 /**
  * Timeline: each round shows five historical events. Every member privately
- * puts them in date order; the team's order is the average of everyone's
- * (ties go to the first order submitted). Points for each event in the right
- * place. Nobody sees a teammate's order, only how many have submitted, so the
- * team has to argue it out in chat. Each traitor secretly knows the year of
- * one event, and can use it to sound sure while steering the team wrong.
+ * puts them in date order, and every event each member places correctly
+ * scores for the team; the team's score is the share of all its placements
+ * that were right. Nobody sees a teammate's order, only how many have locked
+ * in, so the team's edge is arguing it out in chat. Each traitor secretly
+ * knows the year of one event, and can use it to sound sure while steering
+ * the team wrong. Ordering takes talk, so rounds lock more slowly than quizzes.
  */
 
 const PER_ROUND = 5;
-const POINTS_PER_PLACE = 2;
+/** After a majority has locked in, the rest get this long (one-evening games); multi-day games use the usual long grace. */
+const TIMELINE_GRACE_ONE_DAY = 90_000;
 
 export interface TimelineTeam {
   memberIds: string[];
@@ -24,7 +26,8 @@ export interface TimelineTeam {
   orders: Record<string, string[]>;
   firstBy: string[];
   majorityAt: string | null;
-  results: Array<{ teamOrder: string[] | null; correctPlaces: number }>;
+  /** byMember: each member's own right placements. teamOrder: older saves (averaged order). */
+  results: Array<{ teamOrder: string[] | null; correctPlaces: number; byMember?: Record<string, number> }>;
   /** Saboteur id -> [round, event id] whose year they are shown. */
   insights: Record<string, [number, string]>;
   finishedAt: string | null;
@@ -65,23 +68,13 @@ function drawRound(used: Set<string>, rng: Rng): DatedEvent[] {
 
 const correctOrder = (ids: string[]) => [...ids].sort((a, b) => BY_ID.get(a)!.year - BY_ID.get(b)!.year);
 
-/** Average position across members; ties keep the earliest submitter's order. */
-function combine(t: TimelineTeam): string[] | null {
-  const orders = t.firstBy.map((id) => t.orders[id]).filter((o): o is string[] => !!o);
-  if (orders.length === 0) return null;
-  const ids = t.rounds[t.idx]!;
-  const score = new Map(ids.map((id) => [id, orders.reduce((sum, o) => sum + o.indexOf(id), 0) / orders.length]));
-  const first = orders[0]!;
-  return [...ids].sort((a, b) => score.get(a)! - score.get(b)! || first.indexOf(a) - first.indexOf(b));
-}
-
 function resolveRound(t: TimelineTeam, now: Date) {
   const ids = t.rounds[t.idx];
   if (!ids) return;
-  const teamOrder = combine(t);
   const truth = correctOrder(ids);
-  const correctPlaces = teamOrder ? teamOrder.filter((id, i) => truth[i] === id).length : 0;
-  t.results.push({ teamOrder, correctPlaces });
+  const byMember = Object.fromEntries(Object.entries(t.orders).map(([id, o]) => [id, o.filter((e, i) => truth[i] === e).length]));
+  const correctPlaces = Object.values(byMember).reduce((a, b) => a + b, 0);
+  t.results.push({ teamOrder: null, correctPlaces, byMember });
   t.idx += 1;
   t.orders = {};
   t.firstBy = [];
@@ -97,11 +90,16 @@ function teamEvent(teamId: string, memberIds: string[], payload: Record<string, 
 
 const card = (id: string) => ({ id, text: BY_ID.get(id)?.text ?? '' });
 
+/** Placements a team could have got right so far (older saves scored one team order per round). */
+const possibleIn = (t: TimelineTeam, r: TimelineTeam['results'][number]) => PER_ROUND * (r.byMember ? t.memberIds.length : 1);
+const placesSoFar = (t: TimelineTeam) => t.results.reduce((n, r) => n + r.correctPlaces, 0);
+const possibleSoFar = (t: TimelineTeam) => t.results.reduce((n, r) => n + possibleIn(t, r), 0);
+
 export const timeline: MiniGameModule<TimelineState> = {
   id: 'timeline',
   name: 'Timeline',
   description:
-    'Each round shows five moments from history. Put them in date order, earliest first. Each of you orders them privately and your team’s order is the average of everyone’s. You cannot see your teammates’ orders, so argue it out in team chat. 2 points for every event in the right place. Beware: each traitor secretly knows the year of one event.',
+    'Each round shows five moments from history. Everyone puts them in date order privately, earliest first, and every event you place correctly scores for your team. Your team’s score is the share of all its placements that were right. You can’t see teammates’ orders, so argue it out in team chat before you lock in: that’s where the team wins it. Beware: each traitor secretly knows the year of one event.',
   tags: ['remote', 'in_person'],
   minPlayers: 2,
   maxPlayers: 20,
@@ -109,7 +107,7 @@ export const timeline: MiniGameModule<TimelineState> = {
   teamSizeRange: [2, 5],
 
   setup(ctx) {
-    const n = ctx.oneDay ? 3 : 4;
+    const n = ctx.oneDay ? 5 : 6;
     const used = new Set(ctx.usedContent);
     const rounds: string[][] = [];
     for (let i = 0; i < n; i++) {
@@ -118,7 +116,7 @@ export const timeline: MiniGameModule<TimelineState> = {
       rounds.push(shuffle(evs.map((e) => e.id), ctx.rng));
     }
     const saboteurs = new Set(ctx.participants.filter((p) => p.canSabotage).map((p) => p.playerId));
-    const state: TimelineState = { grace: graceMs(ctx.oneDay), teams: {} };
+    const state: TimelineState = { grace: ctx.oneDay ? TIMELINE_GRACE_ONE_DAY : graceMs(false), teams: {} };
     for (const team of ctx.teams) {
       const insights: Record<string, [number, string]> = {};
       for (const id of team.memberIds) {
@@ -148,7 +146,9 @@ export const timeline: MiniGameModule<TimelineState> = {
         teamId: tm.id,
         answered: t?.results.length ?? 0,
         total: t?.rounds.length ?? 0,
-        correct: t?.results.reduce((s, r) => s + r.correctPlaces, 0) ?? 0,
+        correct: t ? placesSoFar(t) : 0,
+        possible: t ? possibleSoFar(t) : 0,
+        percent: t ? percent(placesSoFar(t), possibleSoFar(t)) : 0,
         done: t ? done(t) : true,
       };
     });
@@ -159,12 +159,15 @@ export const timeline: MiniGameModule<TimelineState> = {
     const ins = t.insights[viewer.playerId];
     const history = t.results.map((r, i) => ({
       truth: correctOrder(t.rounds[i]!).map((id) => ({ ...card(id), year: yearText(BY_ID.get(id)!.year) })),
-      teamOrder: r.teamOrder ? r.teamOrder.map((id) => card(id).text) : null,
-      correctPlaces: r.correctPlaces,
+      mine: r.byMember ? (r.byMember[viewer.playerId] ?? null) : r.correctPlaces,
+      teamPlaces: r.correctPlaces,
+      teamPossible: possibleIn(t, r),
     }));
     return {
       teamId: team.id,
       perRound: PER_ROUND,
+      teamRight: placesSoFar(t),
+      teamPossible: possibleSoFar(t),
       current: ids
         ? {
             index: t.idx,
@@ -236,8 +239,10 @@ export const timeline: MiniGameModule<TimelineState> = {
 
   result(state) {
     const teams = Object.entries(state.teams).map(([teamId, t]) => {
-      const places = t.results.reduce((s, r) => s + r.correctPlaces, 0);
-      return { teamId, success: places * 2 >= t.rounds.length * PER_ROUND, score: places * POINTS_PER_PLACE, finishedAt: t.finishedAt };
+      const legacy = t.results.some((r) => !r.byMember);
+      const score = percent(placesSoFar(t), t.rounds.length * PER_ROUND * (legacy ? 1 : t.memberIds.length));
+      // Random orders get about 20% right, so 40% takes real knowledge.
+      return { teamId, success: score >= 40, score, finishedAt: t.finishedAt };
     });
     return { teams };
   },
@@ -262,6 +267,7 @@ export const timeline: MiniGameModule<TimelineState> = {
       t.insights = Object.fromEntries(
         Object.entries(t.insights).map(([id, v]) => [id, mine && id === viewerId ? v : [rng.int(t.rounds.length), v[1]] as [number, string]]),
       );
+      t.results = t.results.map((r) => (r.byMember ? { ...r, byMember: permuteOthers(r.byMember, mine ? viewerId : null, rng) } : r));
     }
     return p;
   },

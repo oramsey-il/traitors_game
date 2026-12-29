@@ -268,15 +268,16 @@ describe('endings', () => {
     expect(h.state.outcome!.winners.slice().sort()).toEqual(winners.sort());
   });
 
-  it('endgame: CONTINUE appends a loop; loops are capped', () => {
+  it('endgame: CONTINUE goes straight to another round table (no mission); loops are capped', () => {
     const h = new Harness({ ...oneDay, endgame: { maxExtraLoops: 1 } }, 24).fill(9).start();
     h.advanceTo('ENDGAME_DECISION');
     const n = h.state.steps.length;
     h.run({ type: 'CastEndgameVote', actorId: h.alive()[0]!, choice: 'CONTINUE' });
     h.advance(); // close the vote
     h.advance(); // resolve → loop
-    expect(h.state.steps.length).toBe(n + 3);
-    expect(h.step.kind).toBe('MINIGAME');
+    expect(h.state.steps.length).toBe(n + 2);
+    expect(h.step.kind).toBe('ROUNDTABLE');
+    expect(h.state.steps.slice(n).map((x) => x.kind)).toEqual(['ROUNDTABLE', 'ENDGAME_DECISION']);
     h.advanceTo('ENDGAME_DECISION');
     h.advance();
     h.advance();

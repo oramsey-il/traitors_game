@@ -48,7 +48,7 @@ export function HostPanel({ s, g, open, onClose }: { s: ViewerState; g: GameHook
         </div>
         {tableUrl ? (
           <div className="mt-2 flex gap-2">
-            <input className="input flex-1 text-xs" readOnly value={tableUrl} onFocus={(e) => e.target.select()} aria-label="Table screen link" />
+            <input className="input flex-1" readOnly value={tableUrl} onFocus={(e) => e.target.select()} aria-label="Table screen link" />
             <button className="btn btn-gold px-3 text-sm" onClick={() => void navigator.clipboard?.writeText(tableUrl).then(() => toast('Copied'))}>
               Copy
             </button>
@@ -130,7 +130,7 @@ export function HostPanel({ s, g, open, onClose }: { s: ViewerState; g: GameHook
                 setCard('');
               }}
             >
-              <input className="input flex-1 text-sm" value={card} maxLength={140} onChange={(e) => setCard(e.target.value)} placeholder="Your own card (optional)" aria-label="Buzz card" />
+              <input className="input flex-1" value={card} maxLength={140} onChange={(e) => setCard(e.target.value)} placeholder="Your own card (optional)" aria-label="Buzz card" />
               <button className="btn btn-ghost px-3 text-sm">Buzz</button>
             </form>
           </div>

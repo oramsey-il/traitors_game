@@ -260,6 +260,7 @@ function Stage({ s, byId, now }: { s: ViewerState; byId: (id: string | null) => 
 function teamProgress(sm: Record<string, unknown> | undefined): string {
   if (!sm) return '';
   if (sm.done === true) return 'Finished';
+  if (typeof sm.percent === 'number') return `${sm.percent}%`;
   if (typeof sm.correct === 'number') return `${sm.correct}/${sm.answered} right`;
   if (typeof sm.points === 'number') return `${sm.points} points`;
   if (typeof sm.pool === 'number') return `Pool ${sm.pool}`;

@@ -4,16 +4,17 @@ import { HISTORY_HARD } from '../content/history2';
 import { QUIZ, type QuizQuestion } from '../content/quiz';
 import { TRIVIA } from '../content/trivia';
 import { shuffle } from '../rng';
-import { earliest, freshPick, graceMs, locksAt, majority, roundReady, teamOf } from './common';
+import { earliest, freshPick, graceMs, locksAt, majority, percent, permuteOthers, roundReady, teamOf } from './common';
 import type { MiniGameModule, ModuleEvent, ViewerInfo } from './types';
 
 /**
  * Quiz Relay (section 11.3.3): trivia, geography and history. Every member
- * answers privately and the team's answer is the plurality. Nobody sees what
- * teammates picked (only how many have answered), so the team has to talk in
- * chat. Each saboteur is privately shown the correct answer to one question,
- * so they can steer the chat away from it while seeming knowledgeable.
- * (Older saved games may still hold jam chips; they are ignored for display.)
+ * answers privately and every right answer scores for the team; the team's
+ * score is the share of all its answers that were right. Nobody sees what
+ * teammates picked (only how many have answered), so the team's edge is
+ * conferring in chat. Each saboteur is privately shown the correct answer to
+ * one question, so they can talk the team out of it while seeming knowledgeable.
+ * (Older saved games may hold jam chips and a plurality team answer; both still resolve.)
  */
 
 interface Chip {
@@ -32,7 +33,8 @@ export interface QuizTeam {
   chips: Chip[];
   majorityAt: string | null;
   jammed: string[];
-  results: Array<{ qid: string; teamAnswer: number | null; correct: boolean }>;
+  /** picks/correctCount: each member's own answer, scored individually. teamAnswer/correct: older saves (plurality). */
+  results: Array<{ qid: string; teamAnswer: number | null; correct: boolean; picks?: Record<string, number>; correctCount?: number }>;
   /** Saboteur id -> index of the question whose answer they are shown. */
   insights?: Record<string, number>;
   /** When the last question was settled: the tiebreak between equal scores. */
@@ -59,16 +61,9 @@ function question(t: QuizTeam, i: number) {
 function resolveRound(t: QuizTeam, now: Date): void {
   const cur = question(t, t.idx);
   if (!cur) return;
-  const counts = new Map<number, number>();
-  for (const o of Object.values(t.answers)) counts.set(o, (counts.get(o) ?? 0) + 1);
-  let teamAnswer: number | null = null;
-  if (counts.size) {
-    const top = Math.max(...counts.values());
-    const tied = new Set([...counts].filter(([, c]) => c === top).map(([o]) => o));
-    // Tie: the option that was picked first (real answers only).
-    teamAnswer = t.chips.find((c) => !c.jam && tied.has(c.option))?.option ?? [...tied][0]!;
-  }
-  t.results.push({ qid: cur.q.id, teamAnswer, correct: teamAnswer === cur.correct });
+  const picks = { ...t.answers };
+  const correctCount = Object.values(picks).filter((o) => o === cur.correct).length;
+  t.results.push({ qid: cur.q.id, teamAnswer: null, correct: correctCount > 0, picks, correctCount });
   t.idx += 1;
   t.answers = {};
   t.chips = [];
@@ -77,6 +72,10 @@ function resolveRound(t: QuizTeam, now: Date): void {
 }
 
 const done = (t: QuizTeam) => t.idx >= t.questionIds.length;
+
+/** Right answers in one settled question (older saves: the whole team scored if the plurality was right). */
+const rightIn = (t: QuizTeam, r: QuizTeam['results'][number]) => r.correctCount ?? (r.correct ? t.memberIds.length : 0);
+const totalRight = (t: QuizTeam) => t.results.reduce((n, r) => n + rightIn(t, r), 0);
 
 function teamEvent(teamId: string, memberIds: string[], payload: Record<string, unknown>): ModuleEvent {
   return { type: 'MINIGAME_UPDATED', audience: { kind: 'team', teamId, ids: [...memberIds] }, payload: { teamId, ...payload } };
@@ -95,7 +94,7 @@ function makeQuiz(variant: QuizVariant): MiniGameModule<QuizState> {
   return {
     id,
     name,
-    description: `${topic}. Each of you answers privately and your team’s answer is the most popular pick. You cannot see what your teammates chose, so talk it through in team chat. Beware: each traitor secretly knows the answer to one question, and may argue for the wrong one.`,
+    description: `${topic}. Everyone answers every question privately, and every right answer scores for your team. Your team’s score is the share of all its answers that were right. You can’t see what teammates pick, so confer in team chat before you lock in: that’s where the team wins it. Beware: each traitor secretly knows the answer to one question, and may talk you out of it.`,
     tags: ['remote', 'in_person'],
     minPlayers: 2,
     maxPlayers: 20,
@@ -135,7 +134,9 @@ function makeQuiz(variant: QuizVariant): MiniGameModule<QuizState> {
           teamId: tm.id,
           answered: t?.results.length ?? 0,
           total: t?.questionIds.length ?? 0,
-          correct: t?.results.filter((r) => r.correct).length ?? 0,
+          correct: t ? totalRight(t) : 0,
+          possible: t ? t.results.length * t.memberIds.length : 0,
+          percent: t ? percent(totalRight(t), t.results.length * t.memberIds.length) : 0,
           done: t ? done(t) : true,
         };
       });
@@ -145,16 +146,21 @@ function makeQuiz(variant: QuizVariant): MiniGameModule<QuizState> {
       const cur = done(t) ? null : question(t, t.idx);
       const history = t.results.map((r, i) => {
         const q = question(t, i);
+        const mine = r.picks ? r.picks[viewer.playerId] : r.teamAnswer;
         return {
           question: q?.q.q ?? '',
-          teamAnswer: r.teamAnswer === null ? null : (q?.options[r.teamAnswer] ?? null),
+          myAnswer: mine === undefined || mine === null ? null : (q?.options[mine] ?? null),
           answer: q ? q.options[q.correct]! : '',
-          correct: r.correct,
+          correct: mine !== undefined && mine !== null && mine === q?.correct,
+          teamRight: rightIn(t, r),
+          teamSize: t.memberIds.length,
         };
       });
       return {
         variant: state.variant,
         teamId: team.id,
+        teamRight: totalRight(t),
+        teamPossible: t.results.length * t.memberIds.length,
         current: cur
           ? {
               index: t.idx,
@@ -226,8 +232,8 @@ function makeQuiz(variant: QuizVariant): MiniGameModule<QuizState> {
 
     result(state) {
       const teams = Object.entries(state.teams).map(([teamId, t]) => {
-        const correct = t.results.filter((r) => r.correct).length;
-        return { teamId, success: correct * 2 >= t.questionIds.length, score: correct * state.perCorrect, finishedAt: t.finishedAt ?? null };
+        const score = percent(totalRight(t), t.questionIds.length * t.memberIds.length);
+        return { teamId, success: score >= 50, score, finishedAt: t.finishedAt ?? null };
       });
       return { teams };
     },
@@ -255,12 +261,15 @@ function makeQuiz(variant: QuizVariant): MiniGameModule<QuizState> {
           t.chips = t.chips.map((c) => (c.by === viewerId ? c : { ...c, option: rng.int(4), jam: rng.int(2) === 0 }));
           t.answers = Object.fromEntries(Object.entries(t.answers).map(([id, o]) => [id, id === viewerId ? o : rng.int(4)]));
           t.jammed = rng.int(2) ? [] : t.memberIds.filter((id) => id !== viewerId).slice(0, 1);
+          // Settled questions: who answered what stays hidden; only the team's count of right answers shows.
+          t.results = t.results.map((r) => (r.picks ? { ...r, picks: permuteOthers(r.picks, viewerId, rng) } : r));
           if (t.insights) t.insights = Object.fromEntries(Object.entries(t.insights).map(([id, i]) => [id, id === viewerId ? i : rng.int(t.questionIds.length)]));
         } else {
           // Another team's live picks are invisible to this viewer.
           t.chips = t.chips.map((c) => ({ ...c, option: rng.int(4), jam: rng.int(2) === 0 }));
           t.answers = Object.fromEntries(Object.keys(t.answers).map((id) => [id, rng.int(4)]));
           t.jammed = rng.int(2) ? [] : t.memberIds.slice(0, 1);
+          t.results = t.results.map((r) => (r.picks ? { ...r, picks: permuteOthers(r.picks, null, rng) } : r));
           if (t.insights) t.insights = Object.fromEntries(Object.entries(t.insights).map(([id]) => [id, rng.int(t.questionIds.length)]));
         }
       }

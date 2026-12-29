@@ -1,14 +1,15 @@
 import { DATED, type DatedEvent } from '../content/dated';
 import { shuffle } from '../rng';
-import { earliest, freshPick, graceMs, locksAt, majority, roundReady, teamOf } from './common';
+import { earliest, freshPick, graceMs, locksAt, majority, percent, permuteOthers, roundReady, teamOf } from './common';
 import { yearText } from './timeline';
 import type { MiniGameModule, ModuleEvent, ViewerInfo } from './types';
 
 /**
  * Year Guess: each round names an event. Every member privately guesses the
- * year; the team's answer is the median guess, so one wild guess cannot drag
- * it far. Points for getting close. Nobody sees a teammate's guess, only how
- * many have guessed. Each traitor secretly knows the year of one event.
+ * year and every guess scores for the team by how close it is; the team's
+ * score is the share of the most it could have scored. Nobody sees a
+ * teammate's guess, only how many have guessed, so the team confers in chat.
+ * Each traitor secretly knows the year of one event.
  */
 
 /** Points by distance from the true year. */
@@ -29,7 +30,8 @@ export interface YearTeam {
   idx: number;
   guesses: Record<string, number>;
   majorityAt: string | null;
-  results: Array<{ teamGuess: number | null; points: number }>;
+  /** byMember: each member's own guess, scored individually. teamGuess: older saves (median). */
+  results: Array<{ teamGuess: number | null; points: number; byMember?: Record<string, { guess: number; points: number }> }>;
   /** Saboteur id -> index of the event whose year they are shown. */
   insights: Record<string, number>;
   finishedAt: string | null;
@@ -52,8 +54,9 @@ export function median(xs: number[]): number | null {
 function resolveRound(t: YearTeam, now: Date) {
   const e = BY_ID.get(t.eventIds[t.idx] ?? '');
   if (!e) return;
-  const teamGuess = median(Object.values(t.guesses));
-  t.results.push({ teamGuess, points: teamGuess === null ? 0 : yearPoints(Math.abs(teamGuess - e.year)) });
+  const byMember = Object.fromEntries(Object.entries(t.guesses).map(([id, g]) => [id, { guess: g, points: yearPoints(Math.abs(g - e.year)) }]));
+  const points = Object.values(byMember).reduce((n, x) => n + x.points, 0);
+  t.results.push({ teamGuess: null, points, byMember });
   t.idx += 1;
   t.guesses = {};
   t.majorityAt = null;
@@ -61,6 +64,11 @@ function resolveRound(t: YearTeam, now: Date) {
 }
 
 const done = (t: YearTeam) => t.idx >= t.eventIds.length;
+
+const MAX_POINTS = YEAR_BANDS[0]![1];
+const possibleIn = (t: YearTeam, r: YearTeam['results'][number]) => MAX_POINTS * (r.byMember ? t.memberIds.length : 1);
+const pointsSoFar = (t: YearTeam) => t.results.reduce((n, r) => n + r.points, 0);
+const possibleSoFar = (t: YearTeam) => t.results.reduce((n, r) => n + possibleIn(t, r), 0);
 
 function teamEvent(teamId: string, memberIds: string[], payload: Record<string, unknown>): ModuleEvent {
   return { type: 'MINIGAME_UPDATED', audience: { kind: 'team', teamId, ids: [...memberIds] }, payload: { teamId, ...payload } };
@@ -70,7 +78,7 @@ export const yearGuess: MiniGameModule<YearState> = {
   id: 'year_guess',
   name: 'Year Guess',
   description:
-    'Each round names a moment from history. Each of you privately guesses the year, and your team’s answer is the middle guess (the median), so one wild guess can’t drag it far. Spot on scores 10, within 2 years 7, within 5 years 5, within 10 years 3, within 25 years 1. You can’t see your teammates’ guesses, so talk in team chat. Beware: each traitor secretly knows the year of one event.',
+    'Each round names a moment from history. Everyone guesses the year privately, and every guess scores for your team: spot on 10, within 2 years 7, within 5 years 5, within 10 years 3, within 25 years 1. Your team’s score is the share of the most it could have scored. You can’t see teammates’ guesses, so confer in team chat before you lock in: that’s where the team wins it. Beware: each traitor secretly knows the year of one event.',
   tags: ['remote', 'in_person'],
   minPlayers: 2,
   maxPlayers: 20,
@@ -113,7 +121,9 @@ export const yearGuess: MiniGameModule<YearState> = {
         teamId: tm.id,
         answered: t?.results.length ?? 0,
         total: t?.eventIds.length ?? 0,
-        correct: t?.results.reduce((s, r) => s + r.points, 0) ?? 0,
+        correct: t ? pointsSoFar(t) : 0,
+        possible: t ? possibleSoFar(t) : 0,
+        percent: t ? percent(pointsSoFar(t), possibleSoFar(t)) : 0,
         done: t ? done(t) : true,
       };
     });
@@ -123,11 +133,21 @@ export const yearGuess: MiniGameModule<YearState> = {
     const e = done(t) ? null : BY_ID.get(t.eventIds[t.idx]!)!;
     const history = t.results.map((r, i) => {
       const ev = BY_ID.get(t.eventIds[i]!)!;
-      return { text: ev.text, year: yearText(ev.year), teamGuess: r.teamGuess === null ? null : yearText(r.teamGuess), points: r.points };
+      const mine = r.byMember?.[viewer.playerId];
+      return {
+        text: ev.text,
+        year: yearText(ev.year),
+        myGuess: mine ? yearText(mine.guess) : r.teamGuess === null ? null : yearText(r.teamGuess),
+        myPoints: mine ? mine.points : r.byMember ? 0 : r.points,
+        teamPoints: r.points,
+        teamPossible: possibleIn(t, r),
+      };
     });
     return {
       teamId: team.id,
       bands: YEAR_BANDS,
+      teamRight: pointsSoFar(t),
+      teamPossible: possibleSoFar(t),
       current: e
         ? {
             index: t.idx,
@@ -195,9 +215,10 @@ export const yearGuess: MiniGameModule<YearState> = {
 
   result(state) {
     const teams = Object.entries(state.teams).map(([teamId, t]) => {
-      const points = t.results.reduce((s, r) => s + r.points, 0);
-      // Success: an average of 3 points a round (within ten years).
-      return { teamId, success: points >= 3 * t.eventIds.length, score: points, finishedAt: t.finishedAt };
+      const legacy = t.results.some((r) => !r.byMember);
+      const score = percent(pointsSoFar(t), t.eventIds.length * MAX_POINTS * (legacy ? 1 : t.memberIds.length));
+      // Success: on average within about ten years (3 of 10 points).
+      return { teamId, success: score >= 30, score, finishedAt: t.finishedAt };
     });
     return { teams };
   },
@@ -217,6 +238,7 @@ export const yearGuess: MiniGameModule<YearState> = {
       const mine = viewerId && t.memberIds.includes(viewerId);
       t.guesses = Object.fromEntries(Object.entries(t.guesses).map(([id, g]) => [id, mine && id === viewerId ? g : 1500 + rng.int(500)]));
       t.insights = Object.fromEntries(Object.entries(t.insights).map(([id, i]) => [id, mine && id === viewerId ? i : rng.int(t.eventIds.length)]));
+      t.results = t.results.map((r) => (r.byMember ? { ...r, byMember: permuteOthers(r.byMember, mine ? viewerId : null, rng) } : r));
     }
     return p;
   },

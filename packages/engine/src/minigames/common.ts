@@ -30,6 +30,25 @@ export function earliest(times: Array<string | null>): string | null {
   return ms.length ? new Date(Math.min(...ms)).toISOString() : null;
 }
 
+/** Score as a share of the most a team could have scored (0–100), so teams of different sizes compare fairly. */
+export const percent = (got: number, possible: number): number => (possible > 0 ? Math.round((100 * got) / possible) : 0);
+
+/**
+ * Leak-test helper: shuffle the values belonging to everyone except the viewer among
+ * themselves. Totals stay the same, so anything derived from them (team scores) is unchanged.
+ */
+export function permuteOthers<V>(map: Record<string, V>, viewerId: string | null, rng: { int(n: number): number }): Record<string, V> {
+  const others = Object.keys(map).filter((id) => id !== viewerId);
+  const vals = others.map((id) => map[id]!);
+  for (let i = vals.length - 1; i > 0; i--) {
+    const j = rng.int(i + 1);
+    [vals[i], vals[j]] = [vals[j]!, vals[i]!];
+  }
+  const out: Record<string, V> = { ...map };
+  others.forEach((id, i) => (out[id] = vals[i]!));
+  return out;
+}
+
 /** Pick `n` items, preferring ones not used earlier in the game. */
 export function freshPick<T extends { id: string }>(pool: T[], n: number, used: string[], shuffled: (xs: T[]) => T[]): T[] {
   const seen = new Set(used);

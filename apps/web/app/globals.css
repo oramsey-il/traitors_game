@@ -22,10 +22,36 @@ body {
   color: var(--color-parchment);
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior-y: none;
+  /* Never wider than the phone: clip (unlike hidden) keeps sticky bars working. */
+  max-width: 100%;
+  overflow-x: clip;
+  /* Quick double taps (Timeline, quizzes) must not zoom the page; pinch-zoom still works. */
+  touch-action: manipulation;
+  -webkit-text-size-adjust: 100%;
 }
 
 body {
   min-height: 100dvh;
+  /* Long names, links and words wrap instead of pushing the page sideways. */
+  overflow-wrap: break-word;
+}
+
+img,
+svg,
+video {
+  max-width: 100%;
+}
+
+/*
+ * iPhones zoom into any text box under 16px when it is tapped, and stay zoomed (so the page
+ * scrolls sideways). In the base layer, so a larger text size class (the Year Guess box) still wins.
+ */
+@layer base {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  select,
+  textarea {
+    font-size: 16px;
+  }
 }
 
 .font-display {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { type GameState, MINIGAMES, missionWinner, project, seededRng } from '../src';
+import { DATED } from '../src/content/dated';
 import { median, yearPoints } from '../src/minigames/yearguess';
 import { Harness } from './helpers';
 import { simulateGame } from './simulate';
@@ -210,13 +211,16 @@ describe('Timeline and Year Guess', () => {
       expect(JSON.stringify(r.events)).not.toContain(order[0]);
       state = r.state;
     }
-    const after = mod.playerView(state, participants[0]!, teams) as { history: Array<{ correctPlaces: number; truth: unknown[] }> };
+    const after = mod.playerView(state, participants[0]!, teams) as { history: Array<{ mine: number; teamPlaces: number; teamPossible: number; truth: unknown[] }> };
     expect(after.history).toHaveLength(1);
     expect(after.history[0]!.truth).toHaveLength(5);
+    // Both submitted the same order, so the team scores exactly twice what each scored.
+    expect(after.history[0]!.teamPlaces).toBe(after.history[0]!.mine * 2);
+    expect(after.history[0]!.teamPossible).toBe(10);
     expect('error' in mod.handleAction(state, participants[0]!, { type: 'order', order: order.slice(0, 4) }, ctx)).toBe(true);
   });
 
-  it('Year Guess: the team answer is the median; points by closeness', () => {
+  it('Year Guess: every guess scores for the team by closeness; you see only your own guess', () => {
     expect(median([1900, 2000, 1950])).toBe(1950);
     expect(median([1900, 2000])).toBe(1900);
     expect([0, 1, 2, 4, 5, 9, 10, 20, 25, 26].map(yearPoints)).toEqual([10, 7, 7, 5, 5, 3, 3, 1, 1, 0]);
@@ -224,12 +228,18 @@ describe('Timeline and Year Guess', () => {
     let state = mod.setup({ participants, teams, rng: seededRng(3), now: new Date(), oneDay: true, usedContent: [] });
     const ctx = { now: new Date(), rng: seededRng(1), teams };
     expect('error' in mod.handleAction(state, participants[0]!, { type: 'guess', year: 1999.5 }, ctx)).toBe(true);
-    for (const p of ['f1', 't1']) {
-      const r = mod.handleAction(state, participants.find((x) => x.playerId === p)!, { type: 'guess', year: 1950 }, ctx);
+    const truth = (state as { teams: Record<string, { eventIds: string[] }> }).teams.tA!.eventIds[0]!;
+    const year = DATED.find((e) => e.id === truth)!.year;
+    for (const [p, y] of [['f1', year], ['t1', year + 7]] as const) {
+      const r = mod.handleAction(state, participants.find((x) => x.playerId === p)!, { type: 'guess', year: y }, ctx);
       if ('error' in r) throw new Error(r.error);
       state = r.state;
     }
-    const v = mod.playerView(state, participants[0]!, teams) as { history: Array<{ teamGuess: string; points: number }> };
-    expect(v.history[0]!.teamGuess).toBe('1950');
+    const v = mod.playerView(state, participants[0]!, teams) as { history: Array<{ myGuess: string; myPoints: number; teamPoints: number; teamPossible: number }>; teamRight: number };
+    expect(v.history[0]!.myPoints).toBe(10);
+    expect(v.history[0]!.teamPoints).toBe(10 + 3);
+    expect(v.history[0]!.teamPossible).toBe(20);
+    expect(JSON.stringify(v)).not.toContain(String(year + 7));
+    expect(mod.result(state).teams.find((t) => t.teamId === 'tA')!.score).toBe(Math.round((100 * 13) / (20 * (state as { teams: Record<string, { eventIds: string[] }> }).teams.tA!.eventIds.length)));
   });
 });

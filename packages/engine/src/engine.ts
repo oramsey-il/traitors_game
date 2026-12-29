@@ -4,7 +4,7 @@ import { getModule, AVAILABLE_MODULES } from './minigames/registry';
 import { shuffle as shuffleList } from './rng';
 import { partition } from './minigames/teams';
 import type { Participant, ViewerInfo } from './minigames/types';
-import { type PlanStep, assignModules, checkViability, generatePlan, validatePlan } from './plan';
+import { type PlanStep, checkViability, generatePlan, validatePlan } from './plan';
 import { type Rng, pick, randomHex, shuffle } from './rng';
 import { computeWindow, effectiveMode, floorMinutes, localDate, revoteMs, spedUp } from './schedule';
 import {
@@ -1102,17 +1102,13 @@ function bumpDeadline(s: GameState, ctx: Ctx, ms: number) {
   if (cur < min) s.stepClosesAt = new Date(min).toISOString();
 }
 
-function appendLoop(s: GameState, after: StepState, ctx: Ctx, em: Emitter) {
+/** Voting to continue goes straight to another banishment, then another endgame vote (no mission in between). */
+function appendLoop(s: GameState, after: StepState, _ctx: Ctx, em: Emitter) {
   const round = after.round !== null ? after.round + 1 : null;
-  const minigamesSoFar = s.steps.filter((x) => x.kind === 'MINIGAME').length;
-  const base: PlanStep[] = [
-    { kind: 'MINIGAME', day: after.day, round, module: null, variant: null, recruitNight: false },
+  const withModules: PlanStep[] = [
     { kind: 'ROUNDTABLE', day: after.day, round, module: null, variant: null, recruitNight: false },
     { kind: 'ENDGAME_DECISION', day: after.day, round, module: null, variant: null, recruitNight: false },
   ];
-  const assigned = assignModules(base, s.config.miniGames.pool, AVAILABLE_MODULES, minigamesSoFar);
-  const lastModule = [...s.steps].reverse().find((x) => x.kind === 'MINIGAME')?.module ?? null;
-  const withModules = s.config.miniGames.shuffle ? shuffleMissions(assigned.map((p) => ({ ...p, module: null })), s.config, ctx, lastModule) : assigned;
   const start = s.steps.length;
   withModules.forEach((p, i) => s.steps.push({ ...p, idx: start + i, status: 'pending', startedAt: null, endedAt: null }));
   s.extraLoops += 1;

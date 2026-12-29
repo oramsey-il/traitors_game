@@ -6,6 +6,8 @@ A mobile-first web app for playing a *Traitors*-style social deduction game with
 
 **Update (29 Dec 2026), after the first real game:** launch pages with a Ready-up before every mission and round table, a distinct spoken-style opener for each round table, the murder shortlist, a finish-time tiebreak, two new missions (Timeline and Year Guess), harder question banks, Vault codes no longer revealed on failure, traitors choosing between a true and a false Vault clue, and quiz picks hidden from teammates. See "Launch pages" and "The murder shortlist".
 
+**Update (29 Dec 2026, second round):** voting to continue at the endgame now goes straight to another round table and endgame vote, with no extra mission. Trivia, Atlas, History, Timeline and Year Guess are scored individually: every player's own right answers add to the team's score, shown as a percentage of everything the team could have scored, so teams of different sizes compare fairly. Timeline is longer. Small text boxes are now 16px so iPhones don't zoom in (and scroll sideways) when one is tapped, and the page can never be wider than the phone.
+
 ## Missions
 
 Each game draws its missions at random from the pool ticked in the lobby (never the same one twice in a row), and each mission draws fresh questions, avoiding any already used in that game. Upcoming missions stay hidden until they start.
@@ -13,12 +15,12 @@ Each game draws its missions at random from the pool ticked in the lobby (never 
 | Mission | What happens | How a traitor sabotages |
 |---|---|---|
 | The Vault | Crack a 4-digit code from everyone's clues. A failed team is never shown the code, so a lie can't be traced afterwards | Is offered one true and one false clue and chooses which to share; wastes guesses |
-| Trivia Relay | General-knowledge quiz (160 questions); team answer is the most popular pick. Nobody sees teammates' picks, only how many have answered, so the team talks in chat | Privately shown the correct answer to one question, to steer the chat convincingly |
+| Trivia Relay | General-knowledge quiz (160 questions). Everyone answers every question; each right answer scores for the team. Score = share of all the team's answers that were right; 50% succeeds. Nobody sees teammates' picks, only how many have answered, so the team confers in chat | Privately shown the correct answer to one question, to steer the chat convincingly |
 | Atlas Relay | Same, geography (140 questions) | Same |
 | History Relay | Same, history (150 questions) | Same |
 | Rare Finds | Name things that fit a prompt; rarer answers score more, each counts once per team (45 harder prompts) | Doubles up or gives a near-miss |
-| Timeline | Five historical events per round; each member orders them privately and the team order is the average. 2 points per event in the right place | Privately knows the year of one event |
-| Year Guess | Guess the year of an event; the team answer is the median guess. Spot on 10, within 2 years 7, 5 years 5, 10 years 3, 25 years 1 | Privately knows the year of one event |
+| Timeline | Five events per round, five rounds (six over several days); each member orders them privately. 2 points per event each member puts in the right place; 40% of the possible points succeeds. Rounds wait 90 s for stragglers in a 1-day game | Privately knows the year of one event |
+| Year Guess | Each member guesses the year of an event and scores for the team: spot on 10, within 2 years 7, 5 years 5, 10 years 3, 25 years 1. 30% of the possible points succeeds | Privately knows the year of one event |
 | In-person Challenge | A physical team challenge in the room (10 cards, e.g. Human Knot). The host starts a countdown on every phone and the table screen, then marks each team Won or Lost | A private note tells each traitor to fumble without being seen |
 
 The in-person challenge is not in the default pool. Tick it in the lobby, or switch a mission to it from **Host controls → Edit plan**.
@@ -93,6 +95,7 @@ npx tsx scripts/restart-test.ts                             # own server: kill m
 npx tsx scripts/ui-smoke.ts http://localhost:3000 k ./shots   # drives the real UI in Chromium, screenshots each step
 npx tsx scripts/mission-shots.ts http://localhost:3000 k ./shots   # each remote mission + table screen + chat
 npx tsx scripts/m3-shots.ts http://localhost:3000 k ./shots        # challenge, secret mission, shield result, buzz, plan editor, Diary, cover mode
+npx tsx scripts/width-check.ts http://localhost:3000 k ./shots     # every screen at 320px and 360px wide; fails if anything scrolls sideways
 ```
 
 ## Deploy (Railway)
@@ -144,6 +147,8 @@ apps/web          Next.js 16: thin API routes, mobile UI
 - **Chat channels** are string ids (`public`, `traitors`, `graveyard`, `team:<id>`), not a `channels` table.
 - **Reveal and revote order:** round 1 is revealed vote by vote; on a tie the revote opens, then it is revealed the same way. The spec text allows either order; this reads better at the table.
 - **Roundtable in multi-day games** opens for discussion when the mission ends, and **voting** opens at the template's `roundtableOpens` (20:00). The host can open voting early.
+- **Continuing after the endgame** adds only a round table and another endgame vote, no mission (your feedback after the first game).
+- **Individual scoring as a percentage:** quiz-style missions, Timeline and Year Guess score each member's answers, and the team score is the percentage of the maximum, because teams can differ in size by one. Members who don't answer score nothing for that round. Targets: 50% quizzes, 40% Timeline, 30% Year Guess.
 - **Unvoted endgame:** an alive, active player who does not vote counts as not choosing END, so the game continues (bounded by `maxExtraLoops`).
 - **NYE preset day 4** times (game 19:00–20:00, round table 20:00–21:30, endgame by 23:00) are my guess. Change them in the lobby settings or the preset. In host-driven mode you press Advance anyway; deadlines are only a backstop.
 - **Traitor count** is shown publicly (in the lobby and the intro), as in the plan preview.
