@@ -60,15 +60,15 @@ const FINAL = {
   title: 'The final round table',
   lines: [
     'This is it. The last round table before the end.',
-    'After tonight’s banishment, those who remain will decide whether the game is over. If even one traitor is still among you when you choose to stop, the traitors take everything.',
+    'After tonight’s banishment, the endgame begins. Those who remain will choose, in secret, whether to end the game or banish again. If even one traitor is still among you when you end it, the traitors take everything.',
     'There is nowhere left to hide, and no more time to be polite. Whoever you think it is, say it now.',
   ],
 };
 
 const CONTINUED = {
-  title: 'You chose to continue',
+  title: 'You chose to banish again',
   lines: [
-    'Not everyone was ready to end it. Someone at this table still doesn’t trust the person beside them.',
+    'Not everyone was ready to end the game. Someone at this table still doesn’t trust the person beside them.',
     'So you banish again. Is the doubter a Faithful who has spotted something, or a traitor trying to thin the herd before the end?',
   ],
 };
@@ -107,8 +107,8 @@ export const MISSION_QUICK: Record<string, string[]> = {
 
 export function prizeLine(prize: 'shield' | 'shortlist' | 'none'): string {
   return prize === 'shortlist'
-    ? 'The winners choose three names. Tonight the traitors must murder one of them, and shields won’t help.'
+    ? 'The winners name three players for the murder shortlist. Tonight, after the round table, the traitors must murder one of them, and shields won’t help.'
     : prize === 'shield'
-      ? 'One living member of the winning team secretly receives a shield against tonight’s murder.'
-      : 'This one is for pride.';
+      ? 'One living member of the winning team secretly receives a shield against the next murder.'
+      : 'This one is for pride. No shield is at stake.';
 }

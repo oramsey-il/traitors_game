@@ -81,7 +81,7 @@ export function MissionBriefing({ s, step, g, openTeamChat }: { s: ViewerState; 
   return (
     <Card className="border-gold/50">
       <p className="text-xs uppercase tracking-[0.3em] text-gold">Mission {step.ordinal}</p>
-      <Title sub="Read the briefing, then tap Ready.">{step.name}</Title>
+      <Title sub="Read the briefing, then tap “I’m ready”.">{step.name}</Title>
 
       <Section icon="📜" title="How it works">
         {step.description}
@@ -93,6 +93,11 @@ export function MissionBriefing({ s, step, g, openTeamChat }: { s: ViewerState; 
             Everyone answers for themselves, and <b>every right answer adds to your team’s score</b>. Nobody can see anyone else’s answers. The team’s advantage is the team
             chat: share what you know, argue it out, then all lock in the answers you’ve agreed. A traitor on your team will try to talk you out of the right ones.
           </p>
+          {s.game.oneDay ? (
+            <p className="mt-2">
+              ⏱️ Each question stays open for <b>4 minutes</b>, or until all of you have answered, so there’s time to confer.
+            </p>
+          ) : null}
         </Section>
       ) : null}
 
@@ -138,9 +143,10 @@ export function MissionBriefing({ s, step, g, openTeamChat }: { s: ViewerState; 
           </p>
         ) : step.prize === 'shortlist' ? (
           <p>
-            This is the <b>shortlist mission</b>. There is no shield this time. Instead, the winning team chooses <b>three players who are up for murder</b> tonight. The traitors must
-            pick one of those three, and shields don’t count. The winners agree the names in their team chat and all pick the same three. If they can’t agree by nightfall, the
-            three most-picked names are used. Everyone will see the list. Even if no team reaches the target, the highest-scoring team chooses.
+            This is the <b>murder shortlist</b> mission. There is no shield this time. Instead, the winning team names <b>three players who are up for murder tonight</b>, after
+            the round table. The traitors must murder one of those three, and shields don’t count. If one of them is banished at the round table, the traitors choose from the
+            others. The winners agree the names in their team chat and all pick the same three; if they can’t agree by nightfall, the three most-picked names are used. Everyone
+            sees the list. Even if no team reaches the target, the highest-scoring team chooses.
           </p>
         ) : (
           <p>This mission is for pride. No shield is at stake.</p>
@@ -157,7 +163,7 @@ export function MissionBriefing({ s, step, g, openTeamChat }: { s: ViewerState; 
 
       {activeSecret ? (
         <Section icon="🤫" title="Your secret mission">
-          You have a secret mission in your diary. Some are checked during this mission or at the next round table.
+          You have a secret mission in your Diary. Depending on the mission, the game checks it when this mission ends or at the next round table.
         </Section>
       ) : null}
 
@@ -190,7 +196,7 @@ export function RoundtableBriefing({ s, rt, g }: { s: ViewerState; rt: Roundtabl
         <Section icon="🗳️" title="How the vote works">
           <ul className="list-disc space-y-1 pl-5">
             <li>
-              First, talk. Accuse, defend, question. Use the main chat if you’re apart.{' '}
+              First, talk. Accuse, defend, question. If you’re apart, use the Round table chat.{' '}
               {s.game.paced
                 ? 'Voting opens when everyone has tapped “I’m ready to begin voting”.'
                 : s.game.theatre
@@ -205,24 +211,24 @@ export function RoundtableBriefing({ s, rt, g }: { s: ViewerState; rt: Roundtabl
               The player with the most votes is banished.{' '}
               {s.game.theatre ? 'They get their last words, then reveal on their own phone whether they were Faithful or a traitor.' : 'Their role is revealed.'}
             </li>
-            <li>A tie means a revote between the tied players only. If it’s still tied, fate decides at random.</li>
+            <li>A tie means a revote between the tied players only. If it’s still tied, it’s settled at random.</li>
           </ul>
         </Section>
         {rt.endgameNext ? (
           <Section icon="⚖️" title="After this: the endgame">
             <p>
-              Once someone is banished, the survivors vote on whether to <b>end the game</b>. It ends only if <b>every</b> survivor votes to end. Then the roles are revealed: if all the
-              traitors are gone, the Faithful win. If even one traitor is left, the traitors win.
+              Once someone is banished, the endgame begins. Everyone still in chooses, in secret: <b>End the game</b> or <b>Banish again</b>. The game ends only if <b>every</b> one
+              of you chooses to end it. Then every role is revealed: if no traitors are left, the Faithful win. If even one traitor is left, the traitors win.
             </p>
             <p className="mt-1">
-              If anyone votes to <b>continue</b>, you go straight to another round table and another banishment, and then you decide again. Vote to continue if you think a
-              traitor is still among you.
+              If even one of you chooses to banish again, you go straight to another round table and another banishment, and then you decide again. Choose to banish again if you
+              think a traitor is still among you. In the endgame, the banished don’t reveal their roles.
             </p>
           </Section>
         ) : null}
         {shortlist && shortlist.status !== 'used' && shortlist.names ? (
-          <Section icon="🎯" title="The shortlist">
-            Remember: tonight the traitors can only murder {shortlist.names.map((id) => s.players.find((p) => p.id === id)?.name).join(', ')}.
+          <Section icon="🎯" title="The murder shortlist">
+            Remember: after this round table, the traitors must murder one of {shortlist.names.map((id) => s.players.find((p) => p.id === id)?.name).join(', ')}.
           </Section>
         ) : null}
       </div>

@@ -287,14 +287,18 @@ function ClockRing({ remaining, frac, label, speed }: { remaining: number; frac:
 function clockOf(s: ViewerState): { start: string | null; end: string; label: string } | null {
   const st = s.step;
   if (st?.kind === 'ROUNDTABLE') {
-    if (st.phase === 'debate' && st.votingOpensAt) return { start: null, end: st.votingOpensAt, label: 'until voting' };
+    if (st.phase === 'debate' && st.votingOpensAt) return { start: null, end: st.votingOpensAt, label: 'until voting opens' };
     if (st.phase === 'farewell' && st.revealRoleAt) return { start: null, end: st.revealRoleAt, label: 'last words' };
     if (st.phase !== 'voting') return null;
   }
   if (st?.kind === 'MORNING' && !st.announced) return null;
+  if (st?.kind === 'ENDGAME_DECISION') {
+    if (st.phase === 'intro' && st.votingOpensAt) return { start: null, end: st.votingOpensAt, label: 'until you decide' };
+    if (st.phase !== 'voting') return null;
+  }
   if (st?.kind === 'MINIGAME' && (st.phase === 'briefing' || st.status === 'done')) return null;
   if (!s.game.closesAt) return null;
-  const label = st?.kind === 'NIGHT' ? 'until dawn' : st?.kind === 'ROUNDTABLE' ? 'to vote' : 'left';
+  const label = st?.kind === 'NIGHT' ? 'until dawn' : st?.kind === 'ROUNDTABLE' ? 'to vote' : st?.kind === 'ENDGAME_DECISION' ? 'to decide' : 'left';
   return { start: s.game.openedAt, end: s.game.closesAt, label };
 }
 
@@ -354,8 +358,9 @@ function aidOf(s: ViewerState): string | null {
   const st = s.step;
   if (s.gate) {
     const next = s.game.steps[s.game.stepIndex + 1]?.kind;
-    const what = st?.kind === 'NIGHT' ? 'for the next day' : next === 'ROUNDTABLE' ? 'for the round table' : next === 'NIGHT' ? 'for nightfall' : next === 'MINIGAME' ? 'for the mission' : 'to continue';
-    return `When you’re ready, tap “Ready ${what}”. We move on when everyone has.`;
+    const what = st?.kind === 'NIGHT' ? 'for the next day' : st?.kind === 'MORNING' ? 'for the day' : next === 'ROUNDTABLE' ? 'for the round table' : next === 'NIGHT' ? 'for nightfall' : next === 'MINIGAME' ? 'for the mission' : 'to continue';
+    // Mirrors the phone's button label (GateBar in Ready.tsx).
+    return `When you’re ready, tap “I’m ready ${what}”. We move on when everyone has.`;
   }
   switch (st?.kind) {
     case 'INTRO':
@@ -387,11 +392,14 @@ function aidOf(s: ViewerState): string | null {
           return null;
       }
     case 'NIGHT':
-      return st.ended ? null : 'Open your diary. Write down your hunches. Say nothing.';
+      return st.ended ? null : 'Open your Diary. Write down your hunches. Say nothing.';
     case 'MORNING':
-      return st.announced ? 'Open the morning letter on your phone.' : null;
+      return st.announced ? 'Tap to open the morning letter.' : null;
     case 'ENDGAME_DECISION':
-      return st.result ? null : 'Vote on your phone: end the game, or banish again. Everyone must choose to end.';
+      if (st.phase === 'intro') return st.intro ? 'Listen to how the endgame works. Then tap “I’m ready to decide”.' : 'Listen to how the endgame works. The vote opens on your phones shortly.';
+      if (st.phase === 'voting') return 'On your phone, choose “End the game” or “Banish again”, then lock it in.';
+      if (st.phase === 'revealing') return 'Eyes up. The choices are turned over one by one, with no names.';
+      return null;
     default:
       return null;
   }
@@ -411,7 +419,7 @@ function Stage({ s, now }: { s: ViewerState; now: number }) {
         <Scene eyebrow="Welcome" title={`Welcome to ${s.game.name}`}>
           <Lines
             lines={[
-              `Among you ${s.game.traitorCount === 1 ? 'is one traitor' : `are ${s.game.traitorCount ?? 'some'} traitors`}.`,
+              'There are traitors among you. How many? Nobody will say.',
               'By night, they murder. By day, they sit beside you and lie.',
               'The Faithful have one weapon: the round table.',
             ]}
@@ -425,10 +433,10 @@ function Stage({ s, now }: { s: ViewerState; now: number }) {
           <div className="mt-[3vh] grid w-full grid-cols-5 gap-[1.2vw]">
             {[
               ['🎯', 'Missions', 'Win as a team. One winner secretly gets a shield against murder.'],
-              ['🕯️', 'Round table', 'Discuss, vote, banish. The banished reveal who they were.'],
+              ['🕯️', 'Round table', 'Discuss, vote, banish. The banished reveal who they were, until the endgame.'],
               ['🌙', 'Night', 'The traitors murder. They must all agree.'],
               ['✉️', 'Recruitment', 'Left alone, the last traitor must recruit: join, or die.'],
-              ['⚖️', 'The endgame', 'Everyone must agree to end it. One traitor left, and they win.'],
+              ['⚖️', 'The endgame', 'Roles stay hidden. The game ends only when everyone chooses to end it, or two remain. Even one traitor left, and the traitors win.'],
             ].map(([icon, t, d], i) => (
               <div key={t} className="tv-glass tv-in flex flex-col items-center gap-2 p-[1.4vw] text-center" style={{ animationDelay: `${0.25 + i * 0.18}s` }}>
                 <span className="text-[clamp(2rem,3.4vw,4.2rem)]">{icon}</span>
@@ -578,12 +586,12 @@ function Mission({ s, st, now }: { s: ViewerState; st: MiniGameStepView; now: nu
           <p className={`${NARRATION} mt-[1.6vh]`}>
             {winner
               ? st.prize === 'shortlist'
-                ? `The ${winner.name} will now choose three names. Tonight, the traitors must pick one of them.`
+                ? `The ${winner.name} now choose three players for the murder shortlist. After tonight’s round table, the traitors must murder one of them.`
                 : st.prize === 'shield'
                   ? 'One of them now holds a shield. Only they know who.'
                   : 'Pride, and nothing more.'
-              : 'Nobody reached the target. Nobody is protected tonight.'}
-            {result.tiebreak ? ` (A tie on points: ${result.tiebreak.by === 'time' ? 'they finished first' : 'settled by a draw'}.)` : ''}
+              : 'Nobody reached the target. No shield is won this time.'}
+            {result.tiebreak ? ` (Tied on points: ${result.tiebreak.by === 'time' ? 'they finished first' : 'settled at random'}.)` : ''}
           </p>
         </>
       ) : null}
@@ -865,6 +873,7 @@ function Verdict({ s, rt }: { s: ViewerState; rt: RoundtableView }) {
           <p className="mt-2 text-[clamp(1rem,1.6vw,2rem)] text-muted">was</p>
         </div>
       </div>
+      {!role && rt.outcome.secret ? <p className="tv-breathe mt-[3vh] font-display text-[clamp(4rem,11vw,14rem)] leading-none text-muted">?</p> : null}
       {role ? (
         <p
           className={`tv-flip mt-[3vh] font-display text-[clamp(4rem,11vw,14rem)] leading-none tracking-[0.06em] ${role === 'traitor' ? 'text-traitor [text-shadow:0_0_4vw_rgb(208_58_79/0.75)]' : 'text-faithful [text-shadow:0_0_4vw_rgb(91_141_239/0.6)]'}`}
@@ -877,8 +886,15 @@ function Verdict({ s, rt }: { s: ViewerState; rt: RoundtableView }) {
           ? 'The Faithful have caught a traitor. But are they the only one?'
           : role === 'faithful'
             ? 'An innocent has been banished. The traitors are still among you, and tonight, they will strike again.'
-            : 'They leave the castle with their secret.'}
+            : rt.outcome.secret
+              ? 'This is the endgame. They leave with their secret, and it stays a secret until the very end.'
+              : 'They leave the castle with their secret.'}
       </p>
+      {rt.endgameNext && s.game.aliveCount <= 2 ? (
+        <p className={`${NARRATION} tv-in mt-[2vh] text-gold`} style={{ animationDelay: '3s' }}>
+          Only two remain. Nobody else can be banished. The game is over.
+        </p>
+      ) : null}
       <GateMeter s={s} label="ready to move on" />
     </div>
   );
@@ -889,7 +905,7 @@ function ShortlistStrip({ s }: { s: ViewerState }) {
   const names = s.shortlist?.names ?? [];
   return (
     <div className="tv-glass mt-[3vh] flex items-center gap-[1.6vw] px-[1.8vw] py-[1.4vh]">
-      <p className="text-[clamp(0.8rem,1.1vw,1.4rem)] uppercase tracking-[0.3em] text-gold">🎯 Tonight’s shortlist</p>
+      <p className="text-[clamp(0.8rem,1.1vw,1.4rem)] uppercase tracking-[0.3em] text-gold">🎯 Tonight’s murder shortlist</p>
       {names.map((id) => {
         const p = byId(id);
         return p ? (
@@ -927,7 +943,7 @@ function Night({ s, ended }: { s: ViewerState; ended: boolean }) {
 }
 
 /** Matches MORNING_ARRIVAL_MS in the engine. */
-const ARRIVAL_MS = 1200;
+const ARRIVAL_MS = 2800;
 
 function Morning({ s, m, now }: { s: ViewerState; m: MorningView; now: number }) {
   const byId = byIdOf(s);
@@ -988,17 +1004,58 @@ function Morning({ s, m, now }: { s: ViewerState; m: MorningView; now: number })
 }
 
 function Endgame({ s, st }: { s: ViewerState; st: EndgameView }) {
-  if (st.result) {
+  const first = st.continued === 0;
+  if (st.phase === 'intro') {
     return (
-      <Scene eyebrow="The endgame" title={st.result.decision === 'end' ? 'You have chosen to end it' : 'The game goes on'}>
-        <p className={`${NARRATION} mt-[2vh] not-italic`}>
-          {st.result.end} to end · {st.result.cont} to continue
-        </p>
-        <p className={`${NARRATION} tv-in mt-[2vh]`} style={{ animationDelay: '1s' }}>
-          {st.result.decision === 'end' ? 'Now we find out whether you were right.' : 'Not everyone is convinced. Back to the round table.'}
-        </p>
-        <GateMeter s={s} label="ready" />
+      <Scene eyebrow={first ? 'The endgame' : `The endgame · decision ${st.continued + 1}`} title={first ? 'Is it over?' : 'Is it over now?'}>
+        <Lines
+          lines={[
+            `${st.alive} of you remain. Each of you will now choose, in secret: “End the game” or “Banish again”.`,
+            'If every one of you chooses to end the game, it is over and every role is revealed. No traitors left: the Faithful win. Even one traitor left: the traitors take it all.',
+            'If even one of you chooses to banish again, you return to the round table, banish someone else, and then decide again.',
+            'From now on, the banished leave with their secret. No role is revealed until the very end, and the game will not end by itself. When only two of you remain, it ends automatically.',
+          ]}
+          step={2.2}
+        />
+        {st.intro ? <ReadyMeter s={s} ready={st.intro.readyIds} required={st.intro.requiredIds} label="ready to decide" /> : null}
       </Scene>
+    );
+  }
+  if (st.phase === 'revealing' || st.phase === 'done') {
+    const total = st.revealTotal ?? 0;
+    return (
+      <div className="flex w-full flex-col items-center">
+        <p className={EYEBROW}>The endgame</p>
+        <h1 className={`${HEADLINE} mt-[1.6vh]`}>{st.result ? (st.result.decision === 'end' ? 'Unanimous' : 'Not unanimous') : 'The choices'}</h1>
+        <p className={`${NARRATION} mt-[1.6vh]`}>{st.result ? '' : 'One by one. Nobody will ever know who chose what.'}</p>
+        <div className="mt-[4vh] flex flex-wrap justify-center gap-[1.4vw]">
+          {Array.from({ length: total }, (_, i) => {
+            const c = st.revealed[i];
+            return (
+              <div
+                key={`${i}:${c ?? ''}`}
+                className={`${c ? 'tv-flip' : 'tv-breathe'} grid h-[clamp(7rem,13vw,16rem)] w-[clamp(5rem,9vw,11rem)] place-items-center rounded-2xl border-2 p-2 text-center font-display text-[clamp(1rem,1.8vw,2.3rem)] leading-tight ${
+                  c === 'END' ? 'border-gold bg-gold/15 text-gold' : c === 'CONTINUE' ? 'border-traitor bg-traitor/15 text-traitor' : 'border-white/15 bg-black/40 text-muted'
+                }`}
+              >
+                {c === 'END' ? 'End the game' : c === 'CONTINUE' ? 'Banish again' : '?'}
+              </div>
+            );
+          })}
+        </div>
+        {st.result ? (
+          <>
+            <p className={`${NARRATION} tv-in mt-[4vh]`} style={{ animationDelay: '0.8s' }}>
+              {st.result.decision === 'end'
+                ? 'You have chosen to end it. Now we find out whether you were right.'
+                : st.alive <= 3
+                  ? 'Back to the round table. After this banishment, only two will remain, and the game will end.'
+                  : 'Not everyone is convinced. Back to the round table for another banishment.'}
+            </p>
+            <GateMeter s={s} label="ready" />
+          </>
+        ) : null}
+      </div>
     );
   }
   return (
@@ -1007,15 +1064,15 @@ function Endgame({ s, st }: { s: ViewerState; st: EndgameView }) {
       <h1 className={`${HEADLINE} mt-[1.6vh]`}>End the game, or banish again?</h1>
       <div className="mt-[4vh] grid w-full max-w-[80vw] grid-cols-2 gap-[3vw]">
         <div className="tv-glass p-[2vw] text-center">
-          <p className="font-display text-[clamp(1.8rem,3.4vw,4.4rem)] text-gold">End</p>
-          <p className={`${BODY} mt-2 text-stone-300`}>Every survivor must choose this. If a single traitor is left, the traitors win it all.</p>
+          <p className="font-display text-[clamp(1.8rem,3.4vw,4.4rem)] text-gold">End the game</p>
+          <p className={`${BODY} mt-2 text-stone-300`}>Only if every one of you chooses it. Then every role is revealed: if a single traitor is left, the traitors win it all.</p>
         </div>
         <div className="tv-glass p-[2vw] text-center">
           <p className="font-display text-[clamp(1.8rem,3.4vw,4.4rem)] text-traitor">Banish again</p>
-          <p className={`${BODY} mt-2 text-stone-300`}>One doubter is enough. Back to the round table for another banishment.</p>
+          <p className={`${BODY} mt-2 text-stone-300`}>One doubter is enough. Back to the round table for another banishment, with roles kept secret.</p>
         </div>
       </div>
-      <ReadyMeter s={s} ready={st.votedIds} required={st.eligibleVoterIds} label="have decided" />
+      <ReadyMeter s={s} ready={st.votedIds} required={st.eligibleVoterIds} label="have locked in" />
     </div>
   );
 }
@@ -1031,7 +1088,15 @@ function Finale({ s }: { s: ViewerState }) {
     <div className="flex w-full flex-col items-center">
       <p className={EYEBROW}>The game is over</p>
       <h1 className={`${HEADLINE} mt-[1.6vh] ${o.winner === 'faithful' ? 'text-faithful' : 'text-traitor'}`}>{o.winner === 'faithful' ? 'The Faithful win' : 'The Traitors win'}</h1>
-      <p className={`${NARRATION} mt-[2vh]`}>{o.winner === 'faithful' ? 'Every traitor has been found.' : 'They hid in plain sight, and they got away with it.'}</p>
+      <p className={`${NARRATION} mt-[2vh]`}>
+        {o.reason === 'final_two'
+          ? o.winner === 'faithful'
+            ? 'Two remain, and neither is a traitor.'
+            : 'Two remain, and a traitor is among them.'
+          : o.winner === 'faithful'
+            ? 'Every traitor has been found.'
+            : 'They hid in plain sight, and they got away with it.'}
+      </p>
       <p className={`${EYEBROW} tv-in mt-[5vh]`} style={{ animationDelay: '1.4s' }}>
         The traitors were
       </p>

@@ -18,8 +18,14 @@ export function ShortlistCard({ s, g, openChannel }: { s: ViewerState; g: GameHo
   if (sl.status === 'set' && sl.names) {
     return (
       <Card className="border-traitor/50">
-        <Title sub={sl.activeTonight ? 'Tonight the traitors must murder one of these three. Shields don’t count.' : 'At the next murder the traitors must pick one of these three. Shields don’t count.'}>
-          🎯 The shortlist
+        <Title
+          sub={
+            sl.activeTonight
+              ? 'Tonight the traitors must murder one of these three. Shields don’t count.'
+              : 'Tonight, after the round table, the traitors must murder one of these three. Shields don’t count. If one of them is banished, the traitors choose from the others.'
+          }
+        >
+          🎯 The murder shortlist
         </Title>
         <div className="flex flex-wrap gap-3">
           {sl.names.map((id) => {
@@ -32,7 +38,7 @@ export function ShortlistCard({ s, g, openChannel }: { s: ViewerState; g: GameHo
           })}
         </div>
         <p className="mt-2 text-xs text-muted">
-          Chosen by team {sl.teamName}
+          Chosen by Team {sl.teamName}
           {sl.method === 'fallback' ? ', who couldn’t agree, so the most-picked names were used.' : '.'}
         </p>
       </Card>
@@ -41,7 +47,9 @@ export function ShortlistCard({ s, g, openChannel }: { s: ViewerState; g: GameHo
   if (!sl.picks) {
     return (
       <Card className="border-traitor/40">
-        <Title sub="They won the mission. They are now choosing three players who will be up for murder tonight. Shields won’t count.">🎯 Team {sl.teamName} is choosing the shortlist</Title>
+        <Title sub="They won the mission. They are choosing three players for the murder shortlist: tonight, after the round table, the traitors must murder one of them. Shields won’t count.">
+          🎯 Team {sl.teamName} is choosing the murder shortlist
+        </Title>
       </Card>
     );
   }
@@ -68,8 +76,10 @@ function ShortlistPicker({ s, sl, g, openChannel }: { s: ViewerState; sl: Shortl
   const saved = key(sel) === key(mine) && mine.length === need;
   return (
     <Card className="border-traitor/60">
-      <Title sub={`Your team won. Choose ${need} players who will be up for murder tonight. The traitors must pick one of them, and shields won’t count. All of you must pick the same ${need}; if you don’t agree by nightfall, the most-picked names are used.`}>
-        🎯 Choose the shortlist
+      <Title
+        sub={`Your team won. Choose ${need} players for the murder shortlist: tonight, after the round table, the traitors must murder one of them, and shields won’t count. All of you must pick the same ${need}. If you don’t agree by nightfall, the most-picked names are used.`}
+      >
+        🎯 Choose the murder shortlist
       </Title>
       <button className="btn btn-ghost mb-3 w-full py-1 text-sm" onClick={() => openChannel(`team:${sl.teamId}`)}>
         Agree it in team chat →

@@ -4,7 +4,7 @@ import { HISTORY_HARD } from '../content/history2';
 import { QUIZ, type QuizQuestion } from '../content/quiz';
 import { TRIVIA } from '../content/trivia';
 import { shuffle } from '../rng';
-import { earliest, freshPick, graceMs, locksAt, majority, percent, permuteOthers, roundReady, teamOf } from './common';
+import { QUESTION_MS, earliest, freshPick, graceMs, majority, percent, permuteOthers, roundDue, roundLocksAt, teamOf } from './common';
 import type { MiniGameModule, ModuleEvent, ViewerInfo } from './types';
 
 /**
@@ -32,6 +32,8 @@ export interface QuizTeam {
   answers: Record<string, number>;
   chips: Chip[];
   majorityAt: string | null;
+  /** When the current round opened (one-evening question clock). */
+  openedAt?: string | null;
   jammed: string[];
   /** picks/correctCount: each member's own answer, scored individually. teamAnswer/correct: older saves (plurality). */
   results: Array<{ qid: string; teamAnswer: number | null; correct: boolean; picks?: Record<string, number>; correctCount?: number }>;
@@ -45,6 +47,7 @@ export interface QuizState {
   variant: QuizVariant;
   perCorrect: number;
   grace: number;
+  questionMs?: number;
   teams: Record<string, QuizTeam>;
 }
 
@@ -68,6 +71,7 @@ function resolveRound(t: QuizTeam, now: Date): void {
   t.answers = {};
   t.chips = [];
   t.majorityAt = null;
+  t.openedAt = now.toISOString();
   if (done(t)) t.finishedAt = now.toISOString();
 }
 
@@ -104,7 +108,7 @@ function makeQuiz(variant: QuizVariant): MiniGameModule<QuizState> {
     setup(ctx) {
       const n = ctx.oneDay ? 6 : 8;
       const qs = freshPick(bank, n, ctx.usedContent, (xs) => shuffle(xs, ctx.rng));
-      const state: QuizState = { variant, perCorrect: 4, grace: graceMs(ctx.oneDay), teams: {} };
+      const state: QuizState = { questionMs: ctx.oneDay ? QUESTION_MS : undefined, variant, perCorrect: 4, grace: graceMs(ctx.oneDay), teams: {} };
       // Every team gets the same questions, so scores are comparable.
       const perms = qs.map(() => shuffle([0, 1, 2, 3], ctx.rng));
       const saboteurs = new Set(ctx.participants.filter((p) => p.canSabotage).map((p) => p.playerId));
@@ -120,6 +124,7 @@ function makeQuiz(variant: QuizVariant): MiniGameModule<QuizState> {
           answers: {},
           chips: [],
           majorityAt: null,
+          openedAt: ctx.now.toISOString(),
           jammed: [],
           results: [],
         };
@@ -170,7 +175,7 @@ function makeQuiz(variant: QuizVariant): MiniGameModule<QuizState> {
               myAnswer: t.answers[viewer.playerId] ?? null,
               answered: Object.keys(t.answers).length,
               teamSize: t.memberIds.length,
-              locksAt: locksAt(t.majorityAt, state.grace),
+              locksAt: roundLocksAt(t, state),
               // A saboteur's private knowledge: the right answer to this one question.
               insight: viewer.canSabotage && t.insights?.[viewer.playerId] === t.idx ? cur.options[cur.correct]! : null,
             }
@@ -183,20 +188,20 @@ function makeQuiz(variant: QuizVariant): MiniGameModule<QuizState> {
     handleAction(state, viewer, action, ctx) {
       const a = action as { type?: unknown; option?: unknown };
       if (a?.type !== 'answer' || typeof a.option !== 'number' || !Number.isInteger(a.option) || a.option < 0 || a.option > 3)
-        return { error: 'Unknown action' };
+        return { error: 'Unknown action.' };
       const team = teamOf(ctx.teams, viewer.playerId);
-      if (!team) return { error: 'You are not on a team' };
+      if (!team) return { error: 'You are not on a team.' };
       const cur = state.teams[team.id];
-      if (!cur || done(cur)) return { error: 'Your team has finished' };
+      if (!cur || done(cur)) return { error: 'Your team has finished.' };
       const next = structuredClone(state);
       const t = next.teams[team.id]!;
-      if (viewer.playerId in t.answers) return { error: 'You have already answered' };
+      if (viewer.playerId in t.answers) return { error: 'You have already answered.' };
       t.answers[viewer.playerId] = a.option;
       t.chips.push({ option: a.option, by: viewer.playerId, jam: false });
       if (!t.majorityAt && Object.keys(t.answers).length >= majority(t.memberIds.length)) t.majorityAt = ctx.now.toISOString();
       // The event says only how many have answered, never what.
       const events: ModuleEvent[] = [teamEvent(team.id, team.memberIds, { answered: Object.keys(t.answers).length })];
-      if (roundReady(Object.keys(t.answers).length, t.memberIds.length, t.majorityAt, state.grace, ctx.now)) {
+      if (roundDue(Object.keys(t.answers).length, t, state, ctx.now)) {
         resolveRound(t, ctx.now);
         events.push(teamEvent(team.id, team.memberIds, { round: t.idx }));
         if (done(t)) events.push({ type: 'MINIGAME_UPDATED', audience: { kind: 'public' }, payload: { teamId: team.id, finished: true } });
@@ -208,7 +213,7 @@ function makeQuiz(variant: QuizVariant): MiniGameModule<QuizState> {
       let next: QuizState | null = null;
       const events: ModuleEvent[] = [];
       for (const [id, t0] of Object.entries(state.teams)) {
-        if (done(t0) || !roundReady(Object.keys(t0.answers).length, t0.memberIds.length, t0.majorityAt, state.grace, ctx.now)) continue;
+        if (done(t0) || !roundDue(Object.keys(t0.answers).length, t0, state, ctx.now)) continue;
         next ??= structuredClone(state);
         const t = next.teams[id]!;
         resolveRound(t, ctx.now);
@@ -219,11 +224,16 @@ function makeQuiz(variant: QuizVariant): MiniGameModule<QuizState> {
     },
 
     nextWake(state) {
-      return earliest(Object.values(state.teams).map((t) => (done(t) ? null : locksAt(t.majorityAt, state.grace))));
+      return earliest(Object.values(state.teams).map((t) => (done(t) ? null : roundLocksAt(t, state))));
     },
 
     contentIds(state) {
       return [...new Set(Object.values(state.teams).flatMap((t) => t.questionIds))];
+    },
+
+    maxMs(state) {
+      const t = Object.values(state.teams)[0];
+      return state.questionMs && t ? t.questionIds.length * state.questionMs : null;
     },
 
     isDone(state) {

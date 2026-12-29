@@ -110,7 +110,7 @@ for (let i = 0; i < 90; i++) {
 await page.waitForTimeout(1500);
 if (await page.getByRole('button', { name: 'Dismiss' }).count()) await page.getByRole('button', { name: 'Dismiss' }).click();
 await page.screenshot({ path: `${out}/m3-night.png` });
-await page.getByRole('button', { name: /Diary/ }).click();
+await page.getByRole('button', { name: 'Diary', exact: true }).click();
 await page.waitForTimeout(500);
 await page.screenshot({ path: `${out}/m3-diary.png` });
 

@@ -1,6 +1,6 @@
 import { DATED, type DatedEvent } from '../content/dated';
 import { shuffle } from '../rng';
-import { earliest, freshPick, graceMs, locksAt, majority, percent, permuteOthers, roundReady, teamOf } from './common';
+import { QUESTION_MS, earliest, freshPick, graceMs, majority, percent, permuteOthers, roundDue, roundLocksAt, teamOf } from './common';
 import { yearText } from './timeline';
 import type { MiniGameModule, ModuleEvent, ViewerInfo } from './types';
 
@@ -30,6 +30,8 @@ export interface YearTeam {
   idx: number;
   guesses: Record<string, number>;
   majorityAt: string | null;
+  /** When the current round opened (one-evening question clock). */
+  openedAt?: string | null;
   /** byMember: each member's own guess, scored individually. teamGuess: older saves (median). */
   results: Array<{ teamGuess: number | null; points: number; byMember?: Record<string, { guess: number; points: number }> }>;
   /** Saboteur id -> index of the event whose year they are shown. */
@@ -39,6 +41,7 @@ export interface YearTeam {
 
 export interface YearState {
   grace: number;
+  questionMs?: number;
   teams: Record<string, YearTeam>;
 }
 
@@ -60,6 +63,7 @@ function resolveRound(t: YearTeam, now: Date) {
   t.idx += 1;
   t.guesses = {};
   t.majorityAt = null;
+  t.openedAt = now.toISOString();
   if (done(t)) t.finishedAt = now.toISOString();
 }
 
@@ -96,7 +100,7 @@ export const yearGuess: MiniGameModule<YearState> = {
     ];
     const eventIds = shuffle(picks.map((e) => e.id), ctx.rng);
     const saboteurs = new Set(ctx.participants.filter((p) => p.canSabotage).map((p) => p.playerId));
-    const state: YearState = { grace: graceMs(ctx.oneDay), teams: {} };
+    const state: YearState = { questionMs: ctx.oneDay ? QUESTION_MS : undefined, grace: graceMs(ctx.oneDay), teams: {} };
     for (const team of ctx.teams) {
       const insights: Record<string, number> = {};
       for (const id of team.memberIds) if (saboteurs.has(id)) insights[id] = ctx.rng.int(eventIds.length);
@@ -106,6 +110,7 @@ export const yearGuess: MiniGameModule<YearState> = {
         idx: 0,
         guesses: {},
         majorityAt: null,
+          openedAt: ctx.now.toISOString(),
         results: [],
         insights,
         finishedAt: null,
@@ -156,7 +161,7 @@ export const yearGuess: MiniGameModule<YearState> = {
             myGuess: t.guesses[viewer.playerId] ?? null,
             answered: Object.keys(t.guesses).length,
             teamSize: t.memberIds.length,
-            locksAt: locksAt(t.majorityAt, state.grace),
+            locksAt: roundLocksAt(t, state),
             insight: viewer.canSabotage && t.insights[viewer.playerId] === t.idx ? yearText(e.year) : null,
           }
         : null,
@@ -168,18 +173,18 @@ export const yearGuess: MiniGameModule<YearState> = {
   handleAction(state, viewer, action, ctx) {
     const a = action as { type?: unknown; year?: unknown };
     if (a?.type !== 'guess' || typeof a.year !== 'number' || !Number.isInteger(a.year) || a.year < MIN_YEAR || a.year > MAX_YEAR)
-      return { error: 'Enter a year (use a minus sign for BC)' };
+      return { error: 'Enter a year (use a minus sign for BC).' };
     const team = teamOf(ctx.teams, viewer.playerId);
-    if (!team) return { error: 'You are not on a team' };
+    if (!team) return { error: 'You are not on a team.' };
     const cur = state.teams[team.id];
-    if (!cur || done(cur)) return { error: 'Your team has finished' };
-    if (viewer.playerId in cur.guesses) return { error: 'You have already guessed' };
+    if (!cur || done(cur)) return { error: 'Your team has finished.' };
+    if (viewer.playerId in cur.guesses) return { error: 'You have already guessed.' };
     const next = structuredClone(state);
     const t = next.teams[team.id]!;
     t.guesses[viewer.playerId] = a.year;
     if (!t.majorityAt && Object.keys(t.guesses).length >= majority(t.memberIds.length)) t.majorityAt = ctx.now.toISOString();
     const events: ModuleEvent[] = [teamEvent(team.id, team.memberIds, { answered: Object.keys(t.guesses).length })];
-    if (roundReady(Object.keys(t.guesses).length, t.memberIds.length, t.majorityAt, state.grace, ctx.now)) {
+    if (roundDue(Object.keys(t.guesses).length, t, state, ctx.now)) {
       resolveRound(t, ctx.now);
       events.push(teamEvent(team.id, team.memberIds, { round: t.idx }));
       if (done(t)) events.push({ type: 'MINIGAME_UPDATED', audience: { kind: 'public' }, payload: { teamId: team.id, finished: true } });
@@ -191,7 +196,7 @@ export const yearGuess: MiniGameModule<YearState> = {
     let next: YearState | null = null;
     const events: ModuleEvent[] = [];
     for (const [id, t0] of Object.entries(state.teams)) {
-      if (done(t0) || !roundReady(Object.keys(t0.guesses).length, t0.memberIds.length, t0.majorityAt, state.grace, ctx.now)) continue;
+      if (done(t0) || !roundDue(Object.keys(t0.guesses).length, t0, state, ctx.now)) continue;
       next ??= structuredClone(state);
       const t = next.teams[id]!;
       resolveRound(t, ctx.now);
@@ -202,11 +207,16 @@ export const yearGuess: MiniGameModule<YearState> = {
   },
 
   nextWake(state) {
-    return earliest(Object.values(state.teams).map((t) => (done(t) ? null : locksAt(t.majorityAt, state.grace))));
+    return earliest(Object.values(state.teams).map((t) => (done(t) ? null : roundLocksAt(t, state))));
   },
 
   contentIds(state) {
     return [...new Set(Object.values(state.teams).flatMap((t) => t.eventIds))];
+  },
+
+  maxMs(state) {
+    const t = Object.values(state.teams)[0];
+    return state.questionMs && t ? t.eventIds.length * state.questionMs : null;
   },
 
   isDone(state) {

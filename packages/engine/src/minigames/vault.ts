@@ -250,12 +250,12 @@ export const vault: MiniGameModule<VaultState> = {
 
   handleAction(state, viewer, action, ctx) {
     const a = action as { type?: unknown; code?: unknown };
-    if (a?.type !== 'guess' || typeof a.code !== 'string') return { error: 'Unknown action' };
-    if (!new RegExp(`^\\d{${state.codeLength}}$`).test(a.code)) return { error: `Enter ${state.codeLength} digits` };
+    if (a?.type !== 'guess' || typeof a.code !== 'string') return { error: 'Unknown action.' };
+    if (!new RegExp(`^\\d{${state.codeLength}}$`).test(a.code)) return { error: `Enter ${state.codeLength} digits.` };
     const team = teamOf(ctx.teams, viewer.playerId);
-    if (!team) return { error: 'You are not on a team' };
+    if (!team) return { error: 'You are not on a team.' };
     const vt = state.teams[team.id];
-    if (!vt || vt.solved || vt.failed) return { error: 'This vault is closed' };
+    if (!vt || vt.solved || vt.failed) return { error: 'This vault is closed.' };
     const next = structuredClone(state);
     const t = next.teams[team.id]!;
     const correct = a.code === t.code;

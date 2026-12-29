@@ -105,8 +105,8 @@ await shot('banished');
 await advance();
 await shot('night');
 if (await page.getByRole('button', { name: 'Dismiss' }).count()) await page.getByRole('button', { name: 'Dismiss' }).click();
-if (await page.getByRole('button', { name: /Diary/ }).count()) {
-  await page.getByRole('button', { name: /Diary/ }).click();
+if (await page.getByRole('button', { name: 'Diary', exact: true }).count()) {
+  await page.getByRole('button', { name: 'Diary', exact: true }).click();
   await shot('diary');
   await page.getByRole('button', { name: /Game/ }).click();
 }

@@ -28,8 +28,9 @@ export function StepCard({ s, g, openChannel, openDiary }: { s: ViewerState; g: 
               <Card>
                 <Title sub={s.game.oneDay ? 'One evening. Trust no one.' : `${s.game.steps.filter((x) => x.kind !== 'FINALE').at(-1)?.day ?? ''} days. Trust no one.`}>Welcome to {s.game.name}</Title>
                 <p className="leading-relaxed">
-                  Among you are <b>{s.game.traitorCount}</b> traitor{s.game.traitorCount === 1 ? '' : 's'}. Each night they choose someone to murder. Each day, the Faithful gather
-                  at the round table to banish who they suspect. Win missions to earn a secret shield against murder, and complete your secret missions for clues. If a traitor survives to the end, the traitors win.
+                  There are traitors among you, and nobody will tell you how many. Each night they choose someone to murder. Each day you all gather at the round table to banish
+                  someone you suspect. Win missions to earn a secret shield against murder, and complete your secret missions to earn clues. If even one traitor is left at the end,
+                  the traitors win.
                 </p>
                 <AckButton s={s} g={g} label="I’m ready" kind="INTRO" />
               </Card>
@@ -115,16 +116,16 @@ function MissionResult({ step }: { step: MiniGameStepView }) {
           ) : null}
           <p className="mt-1 text-sm">
             {step.prize === 'shortlist'
-              ? 'They now choose the three players who are up for murder tonight.'
+              ? 'They now choose the murder shortlist: three players, one of whom the traitors must murder tonight, after the round table.'
               : step.prize === 'shield'
-                ? 'One of them now secretly holds a 🛡️ shield against the next murder. If it’s you, it’s in your diary.'
+                ? 'One of them now secretly holds a 🛡️ shield against the next murder. If it’s you, you’ll find it in your Diary.'
                 : null}
           </p>
         </>
       ) : (
         <p>
           {step.prize === 'shortlist'
-            ? 'Mission over. No team reached the target, so the highest-scoring team chooses the shortlist.'
+            ? 'Mission over. No team reached the target, so the highest-scoring team chooses the murder shortlist.'
             : 'Mission over. No team reached the target, so nobody earned a shield.'}
         </p>
       )}
@@ -177,8 +178,8 @@ function OfferCard({ s, g }: { s: ViewerState; g: GameHook }) {
       <p className="font-display mt-1 text-2xl">{offer.ultimatum ? 'Join us, or die.' : 'The traitors want you.'}</p>
       <p className="mt-2 text-sm text-muted">
         {offer.ultimatum
-          ? `The last traitor has chosen you. Join them and win with them, or refuse and be murdered. Nobody else will know you were asked. ${now ? formatRemaining(left) : '…'} to decide; silence means murder.`
-          : `Join them and win with them, or refuse. Nobody else will know. ${now ? formatRemaining(left) : '…'} to decide; silence means no.`}
+          ? `The last traitor has chosen you. Join them and win with them, or refuse and be murdered tonight. Nobody else will know you were asked. ${now ? formatRemaining(left) : '…'} to decide. If you don’t answer, you will be murdered.`
+          : `Join them and win with them, or refuse. Nobody else will know you were asked. ${now ? formatRemaining(left) : '…'} to decide. If you don’t answer, that counts as a refusal.`}
       </p>
       <div className="mt-3 grid grid-cols-2 gap-2">
         <button className="btn btn-blood" onClick={() => respond(true)}>
@@ -301,7 +302,8 @@ function Roundtable({ s, rt, g }: { s: ViewerState; rt: RoundtableView; g: GameH
             <>
               <div className="flex justify-center">{byId(rt.outcome.banishedId) ? <Avatar p={byId(rt.outcome.banishedId)!} size={64} /> : null}</div>
               <p className="font-display mt-2 text-2xl">{byId(rt.outcome.banishedId)?.name} is banished.</p>
-              {rt.outcome.method === 'random' ? <p className="text-sm text-muted">The tie was settled by fate.</p> : null}
+              {rt.outcome.method === 'random' ? <p className="text-sm text-muted">The tie was settled at random.</p> : null}
+              {rt.outcome.secret ? <p className="mt-2 text-sm text-muted">This is the endgame: their role stays secret until the game is over.</p> : null}
               {rt.outcome.role ? (
                 <p className="font-display mt-2 text-xl">
                   They were{' '}
@@ -312,6 +314,9 @@ function Roundtable({ s, rt, g }: { s: ViewerState; rt: RoundtableView; g: GameH
           ) : (
             <p className="font-display text-xl">Nobody was banished.</p>
           )}
+          {rt.phase === 'done' && rt.endgameNext && s.game.aliveCount <= 2 ? (
+            <p className="mt-3 text-sm text-gold">Only two of you remain. Nobody else can be banished, so the game ends here.</p>
+          ) : null}
         </div>
       ) : null}
     </Card>
@@ -368,7 +373,7 @@ function Farewell({ s, rt, g }: { s: ViewerState; rt: RoundtableView; g: GameHoo
     <div className="rise mt-5 rounded-2xl border border-blood/50 bg-gradient-to-b from-[#2a0f0f] to-[#0d0606] p-5 text-center">
       <div className="flex justify-center">{p ? <Avatar p={p} size={72} /> : null}</div>
       <p className="font-display mt-3 text-2xl">{isMe ? 'You have been banished.' : `${p?.name} has been banished.`}</p>
-      {rt.outcome!.method === 'random' ? <p className="text-sm text-muted">The tie was settled by fate.</p> : null}
+      {rt.outcome!.method === 'random' ? <p className="text-sm text-muted">The tie was settled at random.</p> : null}
       {isMe ? (
         <>
           <p className="mt-3 text-[15px] leading-relaxed text-stone-300">The table is waiting. Say your last words, then show them who you really are.</p>
@@ -395,7 +400,7 @@ function Farewell({ s, rt, g }: { s: ViewerState; rt: RoundtableView; g: GameHoo
 }
 
 /** Matches MORNING_ARRIVAL_MS in the engine. */
-const ARRIVAL_MS = 1200;
+const ARRIVAL_MS = 2800;
 
 /** Staged mornings: the living arrive for breakfast one at a time; the news follows. */
 function Gathering({ s, m, g }: { s: ViewerState; m: MorningView; g: GameHook }) {
@@ -464,7 +469,7 @@ function Night({ s, ended, openDiary }: { s: ViewerState; ended: boolean; openDi
       <p className="mt-2 max-w-xs text-sm text-muted">The castle sleeps. The round table is silent until morning. Somewhere, the traitors are meeting.</p>
       {s.me?.publicStatus === 'alive' ? (
         <button className="btn btn-ghost mt-6" onClick={openDiary}>
-          📔 Open your diary
+          📔 Open your Diary
         </button>
       ) : null}
       <p className="mt-6 text-xs text-muted">
@@ -516,56 +521,132 @@ function Morning({ s, m }: { s: ViewerState; m: MorningView }) {
           )}
         </div>
       )}
+      {opened && m.recruitResult ? (
+        <div className="rise mt-4 rounded-xl border border-traitor/50 bg-black/40 p-4 text-center">
+          <p className="text-xs uppercase tracking-[0.3em] text-traitor">For the traitors only</p>
+          <p className="font-display mt-1 text-xl">
+            {m.recruitResult.joined
+              ? `${s.players.find((p) => p.id === m.recruitResult!.targetId)?.name ?? 'Your recruit'} accepted. They are one of you now.`
+              : `${s.players.find((p) => p.id === m.recruitResult!.targetId)?.name ?? 'Your recruit'} refused, and paid for it.`}
+          </p>
+        </div>
+      ) : null}
     </Card>
   );
 }
 
 function Endgame({ s, eg, g }: { s: ViewerState; eg: EndgameView; g: GameHook }) {
+  const now = useNow(g.serverOffset);
   const alive = s.me?.publicStatus === 'alive';
-  async function choose(choice: 'END' | 'CONTINUE') {
+  const [pick, setPick] = useState<'END' | 'CONTINUE' | null>(null);
+  const left = eg.votingOpensAt && now ? new Date(eg.votingOpensAt).getTime() - now : null;
+  const label = (c: 'END' | 'CONTINUE') => (c === 'END' ? 'End the game' : 'Banish again');
+  async function lock(choice: 'END' | 'CONTINUE') {
+    if (!confirm(`Lock in “${label(choice)}”? You can’t change it.`)) return;
     const r = await g.act({ type: 'CastEndgameVote', choice });
     if (!r.ok) toast(r.error);
   }
   return (
     <Card>
-      <Title sub="Do you trust everyone left at this table?">The endgame</Title>
-      <div className="mb-4 rounded-xl bg-black/30 p-3 text-sm leading-relaxed">
-        <p>
-          <b>End the game</b> only if you believe every traitor is gone. The game ends only if <b>every</b> survivor chooses to end. Then all roles are revealed: no traitors left
-          means the Faithful win; even one traitor left means the traitors win, and take it all.
-        </p>
-        <p className="mt-2">
-          <b>Banish again</b> if you think a traitor is still here. If even one of you chooses this, the game goes straight to another round table and
-          another banishment, and then you decide again.
-        </p>
-        <p className="mt-2 text-muted">Nobody sees how anyone chose until everyone has decided, and then only the totals.</p>
-      </div>
+      <p className="text-xs uppercase tracking-[0.3em] text-gold">The endgame{eg.continued ? ` · decision ${eg.continued + 1}` : ''}</p>
+      <Title sub={`${eg.alive} of you remain.`}>Do you trust everyone at this table?</Title>
+      {eg.phase === 'intro' || eg.phase === 'voting' ? <EndgameRules /> : null}
+
+      {eg.phase === 'intro' ? (
+        left !== null ? (
+          <div className="mt-4 text-center">
+            <p className="font-mono text-4xl tabular-nums text-gold">{formatRemaining(Math.max(0, left))}</p>
+            <p className="text-xs text-muted">until you decide</p>
+          </div>
+        ) : eg.intro ? (
+          <ReadyPanel s={s} g={g} ready={eg.intro} stage="discuss" label="I’m ready to decide" doneLabel="✓ Ready" note="The vote opens when everyone is ready." sticky={false} />
+        ) : null
+      ) : null}
+
       {eg.phase === 'voting' ? (
         alive ? (
-          <div className="grid grid-cols-2 gap-3">
-            <button className={`btn h-28 text-xl ${eg.myChoice === 'END' ? 'btn-gold' : 'btn-ghost'}`} onClick={() => choose('END')}>
-              End the game
-            </button>
-            <button className={`btn h-28 text-xl ${eg.myChoice === 'CONTINUE' ? 'btn-blood' : 'btn-ghost'}`} onClick={() => choose('CONTINUE')}>
-              Banish again
-            </button>
-          </div>
+          eg.myChoice ? (
+            <p className="mt-4 rounded-xl bg-black/30 p-3 text-center text-sm">
+              🔒 You chose <b>{label(eg.myChoice)}</b>. Locked in.
+            </p>
+          ) : (
+            <>
+              <div className="mt-4 grid grid-cols-2 gap-3">
+                <button className={`btn h-24 text-lg ${pick === 'END' ? 'btn-gold' : 'btn-ghost'}`} onClick={() => setPick('END')}>
+                  End the game
+                </button>
+                <button className={`btn h-24 text-lg ${pick === 'CONTINUE' ? 'btn-blood' : 'btn-ghost'}`} onClick={() => setPick('CONTINUE')}>
+                  Banish again
+                </button>
+              </div>
+              <button className="btn btn-gold mt-3 w-full" disabled={!pick} onClick={() => pick && lock(pick)}>
+                {pick ? `🔒 Lock in “${label(pick)}”` : 'Choose, then lock in'}
+              </button>
+            </>
+          )
         ) : (
-          <p className="text-sm text-muted">Only the living decide.</p>
+          <p className="mt-4 text-sm text-muted">Only the living decide.</p>
         )
       ) : null}
-      <p className="mt-3 text-sm text-muted">
-        {eg.votedIds.length}/{eg.eligibleVoterIds.length} have decided
-      </p>
+      {eg.phase === 'voting' ? (
+        <p className="mt-3 text-sm text-muted">
+          {eg.votedIds.length}/{eg.eligibleVoterIds.length} have decided
+        </p>
+      ) : null}
+
+      {eg.phase === 'revealing' || eg.phase === 'done' ? (
+        <div className="mt-2">
+          <p className="text-center text-sm text-muted">{eg.phase === 'revealing' ? 'The choices, one by one. Nobody will know who chose what.' : 'Every choice, in no particular order.'}</p>
+          <div className="mt-3 flex flex-wrap justify-center gap-2">
+            {Array.from({ length: eg.revealTotal ?? 0 }, (_, i) => {
+              const c = eg.revealed[i];
+              return (
+                <div
+                  key={i}
+                  className={`flip-in flex h-16 w-20 items-center justify-center rounded-lg border text-center text-xs font-bold uppercase leading-tight ${
+                    c === 'END' ? 'border-gold bg-gold/20 text-gold' : c === 'CONTINUE' ? 'border-traitor bg-traitor/20 text-traitor' : 'border-white/15 bg-black/40 text-muted'
+                  }`}
+                >
+                  {c ? label(c) : '?'}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+
       {eg.result ? (
         <div className="rise mt-4 rounded-xl bg-black/40 p-4 text-center">
-          <p className="font-display text-2xl">{eg.result.decision === 'end' ? 'Unanimous. The game ends.' : 'Not unanimous. The game goes on.'}</p>
+          <p className="font-display text-2xl">{eg.result.decision === 'end' ? 'Unanimous. The game is over.' : 'Not unanimous. The game goes on.'}</p>
           <p className="mt-1 text-sm text-muted">
-            {eg.result.end} for ending · {eg.result.cont} to continue
+            {eg.result.decision === 'end'
+              ? 'Every role is about to be revealed.'
+              : eg.alive <= 3
+                ? 'Back to the round table. After this banishment only two will remain, and the game ends.'
+                : 'Back to the round table for another banishment. Roles stay secret. Then you decide again.'}
           </p>
         </div>
       ) : null}
     </Card>
+  );
+}
+
+function EndgameRules() {
+  return (
+    <div className="mb-2 flex flex-col gap-2 rounded-xl bg-black/30 p-3 text-sm leading-relaxed">
+      <p>Each of you now chooses, in secret: <b>End the game</b> or <b>Banish again</b>.</p>
+      <p>
+        <b>If every one of you chooses to end</b>, the game is over and every role is revealed. No traitors left: the Faithful win. Even one traitor left: the traitors win, and
+        take it all.
+      </p>
+      <p>
+        <b>If even one of you chooses to banish again</b>, you go straight back to the round table, banish someone else, and then decide again.
+      </p>
+      <p className="text-muted">
+        In the endgame a banished player’s role stays secret until the very end, and the game never ends by itself, even if the last traitor has gone. When only two of you remain, it
+        ends automatically. The choices are shown one by one, but never who made them.
+      </p>
+    </div>
   );
 }
 

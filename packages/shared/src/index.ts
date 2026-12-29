@@ -63,6 +63,8 @@ export const EVENT_TYPES = {
   SHIELD_AWARDED: 'public',
   SHIELD_GRANTED: 'players',
   MURDER_BLOCKED: 'role',
+  ULTIMATUM_SENT: 'role',
+  RECRUIT_RESULT: 'role',
   ACK_PROGRESS: 'public',
   BRIEFING_ENDED: 'public',
   SHORTLIST_STARTED: 'public',
@@ -88,6 +90,10 @@ export const EVENT_TYPES = {
   GATE_PROGRESS: 'public',
   /** Player-paced games: the night's clock ran out. */
   NIGHT_ENDED: 'public',
+  ENDGAME_INTRO: 'public',
+  ENDGAME_VOTING_OPENED: 'public',
+  ENDGAME_REVEAL_STARTED: 'public',
+  ENDGAME_CHOICE_REVEALED: 'public',
   /** Staged mornings: the living arrive one by one before the news. */
   MORNING_GATHERING: 'public',
   NO_BANISHMENT: 'public',
@@ -232,7 +238,8 @@ export interface RoundtableView {
   currentRound: number;
   rounds: VoteRoundView[];
   myVote: string | null;
-  outcome: { banishedId: string | null; method: 'plurality' | 'random' | 'none'; role: Role | null } | null;
+  /** secret: banished during the endgame, so the role stays hidden until the end. */
+  outcome: { banishedId: string | null; method: 'plurality' | 'random' | 'none'; role: Role | null; secret: boolean } | null;
 }
 
 export interface NightView {
@@ -252,6 +259,8 @@ export interface MorningView {
   /** Staged mornings: the order the living arrive in, and when the news is announced. */
   arrivalOrder: string[] | null;
   announceAt: string | null;
+  /** Traitors only: whether last night's ultimatum was accepted. */
+  recruitResult: { targetId: string; joined: boolean } | null;
 }
 
 export interface MiniGameStepView {
@@ -281,11 +290,22 @@ export interface MiniGameStepView {
 
 export interface EndgameView {
   kind: 'ENDGAME_DECISION';
-  phase: 'voting' | 'done';
+  /** intro: the rules are explained; voting; revealing: the choices are turned over one by one; done. */
+  phase: 'intro' | 'voting' | 'revealing' | 'done';
   eligibleVoterIds: string[];
   votedIds: string[];
   myChoice: 'END' | 'CONTINUE' | null;
   result: { end: number; cont: number; decision: 'end' | 'continue' } | null;
+  /** Timed games: when the vote opens after the explanation. */
+  votingOpensAt: string | null;
+  /** Player-paced games: who is ready to vote. */
+  intro: ReadyView | null;
+  /** The choices turned over so far (no names), and how many there are. */
+  revealed: Array<'END' | 'CONTINUE'>;
+  revealTotal: number | null;
+  alive: number;
+  /** How many times the players have already voted to continue. */
+  continued: number;
 }
 
 export interface FinaleView {
@@ -316,6 +336,8 @@ export interface LairView {
     recruitEnabled: boolean;
     /** Tonight the last traitor recruits instead of murdering (join or be murdered). */
     recruitOnly: boolean;
+    /** The letter, once sent: who it went to and their answer so far. */
+    ultimatum: { targetId: string; status: 'pending' | 'joined' | 'refused' } | null;
     murderTargets: string[];
     /** Tonight only shortlisted players can be murdered, and shields don't count. */
     shortlistOnly: boolean;
@@ -355,7 +377,8 @@ export interface LobbyView {
   config: unknown; // GameConfig (public by nature)
   plan: PublicStepSummary[];
   viability: {
-    traitors: number;
+    /** Always null: the number of traitors is secret. */
+    traitors: number | null;
     aliveAtFinalRoundStart: number;
     aliveAtEndgame: number;
     warnings: Array<{ code: string; message: string; blocking: boolean }>;
@@ -398,7 +421,10 @@ export interface ViewerState {
     speed: number;
     /** Latest synchronised buzz card, identical on every phone. */
     buzz: { id: string; at: string; card: string | null } | null;
+    /** Always null now: the number of traitors is never public. Kept for older clients. */
     traitorCount: number | null;
+    /** The first endgame vote has opened: banishments no longer reveal roles, and nothing ends the game early. */
+    inEndgame: boolean;
     aliveCount: number;
     commitmentHash: string | null;
     oneDay: boolean;

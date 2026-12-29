@@ -157,7 +157,12 @@ while (Date.now() - t0 < limitMs) {
       const targets = s.players.filter((p) => p.publicStatus === 'alive' && p.id !== me.id && (!r.allowedTargets || r.allowedTargets.includes(p.id)));
       if (targets.length) await c.req(`/api/games/${code}/action`, { type: 'CastVote', round: r.round, targetId: pick(targets).id });
     }
-    if (step.kind === 'NIGHT' && s.lair?.night && s.lair.canAct) {
+    if (step.kind === 'NIGHT' && s.lair?.night?.recruitOnly && s.lair.canAct) {
+      // The last traitor sends the ultimatum (once); the night waits for the answer.
+      const n = s.lair.night;
+      const faithful = s.players.filter((p) => p.publicStatus === 'alive' && !s.lair!.traitorIds.includes(p.id));
+      if (!n.ultimatum && faithful.length && Math.random() < 0.5) await c.req(`/api/games/${code}/action`, { type: 'SubmitNightPick', kind: 'recruit', targetId: pick(faithful).id });
+    } else if (step.kind === 'NIGHT' && s.lair?.night && s.lair.canAct) {
       const n = s.lair.night;
       const partner = Object.entries(n.picks.murder).find(([id, t]) => id !== me.id && t)?.[1];
       const target = partner ?? pick(n.murderTargets);
@@ -204,7 +209,7 @@ if (replay.status !== 200) fail('replay unavailable');
 {
   const types = (replay.data.events as Array<{ type: string; payload?: Record<string, unknown> }>).map((e) => e.type);
   const count = (t: string) => types.filter((x) => x === t).length;
-  console.log(`briefings ended: ${count('BRIEFING_ENDED')}; shortlist started/set: ${count('SHORTLIST_STARTED')}/${count('SHORTLIST_SET')}; shields: ${count('SHIELD_AWARDED')}`);
+  console.log(`briefings ended: ${count('BRIEFING_ENDED')}; shortlist started/set: ${count('SHORTLIST_STARTED')}/${count('SHORTLIST_SET')}; shields: ${count('SHIELD_AWARDED')}; ultimatums: ${count('ULTIMATUM_SENT')}; endgame choices revealed: ${count('ENDGAME_CHOICE_REVEALED')}; secret banishments: ${(replay.data.events as Array<{ type: string; payload?: Record<string, unknown> }>).filter((e) => e.type === 'PLAYER_BANISHED' && e.payload?.secret).length}`);
 }
 for (const bad of ['VOTE_CAST', 'MURDER_RESOLVED', 'ENDGAME_VOTE_CAST', 'RECRUIT_RESPONDED']) if (sseTypes.has(bad)) fail(`SSE delivered ${bad} to a player`);
 const missionCounts = await Promise.all(players.map(async (c) => ((await c.req(`/api/games/${code}/state`)).data as ViewerState).secretMissions?.length ?? 0));

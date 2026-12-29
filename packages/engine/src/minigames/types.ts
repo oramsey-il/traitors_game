@@ -64,6 +64,8 @@ export interface MiniGameModule<S = unknown> {
   onTick?(state: S, ctx: TickCtx): { state: S; events: ModuleEvent[] } | null;
   /** The next instant at which onTick could change anything. */
   nextWake?(state: S): string | null;
+  /** The longest the mission can take once live (one-evening question clocks), so the mission clock can make room. */
+  maxMs?(state: S): number | null;
   /** Content ids this run used, so later missions avoid repeats. */
   contentIds?(state: S): string[];
   /** Pick a plausible random action (for bots and simulation tests). */

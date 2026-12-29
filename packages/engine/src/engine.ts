@@ -10,6 +10,7 @@ import { DISCUSSION_SHARE, computeWindow, effectiveMode, floorMinutes, localDate
 import {
   type GameState,
   type PlayerState,
+  type RecruitOffer,
   type SecretTask,
   type SecretTaskKind,
   type StepState,
@@ -344,7 +345,7 @@ function handle(s: GameState, cmd: Command, ctx: Ctx, out: EngineEvent[]) {
       requireRunning(s);
       const st = currentStep(s);
       if (!st || cmd.stepIndex !== s.stepIndex) return;
-      if (cmd.stage === 'discuss') return discussReady(s, a, ctx, em);
+      if (cmd.stage === 'discuss') return st.kind === 'ENDGAME_DECISION' ? endgameIntroReady(s, a, ctx, em) : discussReady(s, a, ctx, em);
       if (cmd.stage === 'next') return gateReady(s, a, ctx, em);
       const briefing = inBriefing(s);
       if (!briefing && !['INTRO', 'RULES', 'ROLE_REVEAL'].includes(st.kind)) return;
@@ -376,7 +377,7 @@ function handle(s: GameState, cmd: Command, ctx: Ctx, out: EngineEvent[]) {
       return castVote(s, a, cmd.round, cmd.targetId, ctx, em);
     case 'SubmitNightPick':
       requireRunning(s);
-      return nightPick(s, a, cmd.kind, cmd.targetId, em);
+      return nightPick(s, a, cmd.kind, cmd.targetId, ctx, em);
     case 'RespondRecruitOffer':
       requireRunning(s);
       return respondOffer(s, a, cmd.offerId, cmd.accept, ctx, em);
@@ -558,7 +559,10 @@ function openStep(s: GameState, idx: number, ctx: Ctx, em: Emitter): void {
       startMinigame(s, st, ctx, em);
       break;
     case 'ENDGAME_DECISION':
-      s.endgame = { stepIdx: idx, votes: {}, result: null };
+      // Down to two: nobody else can be banished, so the game ends here and every role is revealed.
+      if (alivePlayers(s).length <= 2) return finishByRoles(s, 'final_two', ctx, em);
+      s.endgame = { stepIdx: idx, votes: {}, result: null, phase: 'voting' };
+      if (s.theatre) openEndgameIntro(s, ctx, em);
       break;
     default:
       break;
@@ -608,13 +612,14 @@ function closeCurrent(s: GameState, ctx: Ctx, em: Emitter, mode: 'resolve' | 'sk
 function advance(s: GameState, ctx: Ctx, em: Emitter, mode: 'resolve' | 'skip') {
   const st = currentStep(s);
   if (!st) return;
+  if (st.kind === 'NIGHT' && nightHeld(s, ctx, em)) return;
   if (st.kind === 'ENDGAME_DECISION') {
-    if (s.endgame && !s.endgame.result) closeEndgame(s, ctx, em);
+    if (s.endgame && !s.endgame.result) settleEndgame(s, ctx, em);
     const decision = s.endgame?.result?.decision ?? 'continue';
     closeCurrent(s, ctx, em, 'resolve');
     if (decision === 'end') return finishByRoles(s, 'endgame', ctx, em);
-    if (alivePlayers(s).length <= 2 || s.extraLoops >= s.config.endgame.maxExtraLoops)
-      return finishByRoles(s, 'safety_stop', ctx, em);
+    if (alivePlayers(s).length <= 2) return finishByRoles(s, 'final_two', ctx, em);
+    if (s.extraLoops >= s.config.endgame.maxExtraLoops) return finishByRoles(s, 'safety_stop', ctx, em);
     appendLoop(s, st, ctx, em);
   } else {
     closeCurrent(s, ctx, em, mode);
@@ -645,7 +650,11 @@ function hostAdvance(s: GameState, ctx: Ctx, em: Emitter) {
     }
   }
   if (st.kind === 'MORNING' && s.morning?.stepIdx === st.idx && s.morning.announced === false) return announceMorning(s, ctx, em);
-  if (st.kind === 'ENDGAME_DECISION' && s.endgame && !s.endgame.result) return closeEndgame(s, ctx, em);
+  if (st.kind === 'ENDGAME_DECISION' && s.endgame && !s.endgame.result) {
+    if (s.endgame.phase === 'intro') return openEndgameVoting(s, ctx, em);
+    if (s.endgame.phase === 'revealing') return settleEndgame(s, ctx, em);
+    return closeEndgame(s, ctx, em);
+  }
   if (st.kind === 'FINALE') fail('The game is over.');
   return advance(s, ctx, em, 'resolve');
 }
@@ -657,14 +666,15 @@ export function advanceLabel(s: GameState): string | null {
   if (!st) return null;
   if (inBriefing(s)) return st.kind === 'MINIGAME' ? 'Start the mission now' : 'Start the round table now';
   if (st.kind === 'ROUNDTABLE' && s.roundtable) {
-    return { briefing: null, debate: 'Open voting', voting: 'Close voting', awaiting_reveal: 'Start reveal', revealing: null, farewell: 'Reveal their role now', done: 'Continue to next step' }[
+    return { briefing: null, debate: 'Open voting', voting: 'Close voting', awaiting_reveal: 'Start the reveal', revealing: null, farewell: 'Reveal their role now', done: 'Continue to the next step' }[
       s.roundtable.phase
     ];
   }
-  if (st.kind === 'ENDGAME_DECISION' && s.endgame && !s.endgame.result) return 'Close the endgame vote';
+  if (st.kind === 'ENDGAME_DECISION' && s.endgame && !s.endgame.result)
+    return s.endgame.phase === 'intro' ? 'Open the endgame vote' : s.endgame.phase === 'revealing' ? 'Skip to the verdict' : 'Close the endgame vote';
   if (st.kind === 'MORNING' && s.morning?.stepIdx === st.idx && s.morning.announced === false) return 'Announce the news now';
   if (st.kind === 'FINALE') return null;
-  return 'Continue to next step';
+  return 'Continue to the next step';
 }
 
 function shiftTimers(s: GameState, delta: number) {
@@ -678,6 +688,10 @@ function shiftTimers(s: GameState, delta: number) {
   }
   if (s.morning?.announceAt) s.morning.announceAt = shift(s.morning.announceAt);
   if (s.minigame?.briefingEndsAt) s.minigame.briefingEndsAt = shift(s.minigame.briefingEndsAt);
+  if (s.endgame) {
+    if (s.endgame.votingOpensAt) s.endgame.votingOpensAt = shift(s.endgame.votingOpensAt);
+    if (s.endgame.revealNextAt) s.endgame.revealNextAt = shift(s.endgame.revealNextAt);
+  }
   for (const o of s.offers) if (o.status === 'pending') o.expiresAt = shift(o.expiresAt);
 }
 
@@ -748,8 +762,8 @@ function shortlistSize(s: GameState): number {
 
 function submitShortlist(s: GameState, a: PlayerState, targetIds: string[], em: Emitter) {
   const sl = s.shortlist;
-  if (!sl || sl.status !== 'choosing') fail('There is no shortlist to choose right now.');
-  if (!sl!.memberIds.includes(a.id) || !isAlive(a)) fail('Only the winning team chooses the shortlist.', 403);
+  if (!sl || sl.status !== 'choosing') fail('There is no murder shortlist to choose right now.');
+  if (!sl!.memberIds.includes(a.id) || !isAlive(a)) fail('Only the winning team chooses the murder shortlist.', 403);
   const ids = [...new Set(targetIds)];
   if (ids.length !== targetIds.length) fail('Pick three different players.', 400);
   if (ids.length > shortlistSize(s)) fail('Pick at most three players.', 400);
@@ -950,9 +964,9 @@ function traitorClue(s: GameState, recipientId: string, at: 'MINIGAME' | 'ROUNDT
   const name = (id: string) => player(s, id)?.name ?? 'someone';
   const options: string[] = [];
   const vote = s.roundtable?.rounds[0]?.votes[t];
-  if (vote) options.push(`One of the traitors voted for ${name(vote)} at the ${at === 'ROUNDTABLE' ? 'round table just now' : 'last round table'}.`);
+  if (vote) options.push(`A traitor voted for ${name(vote)} at the ${at === 'ROUNDTABLE' ? 'round table just now' : 'last round table'}.`);
   const team = s.minigame?.teams.find((x) => x.memberIds.includes(t));
-  if (team) options.push(`One of the traitors was on the ${team.name} in the last mission.`);
+  if (team) options.push(`A traitor was on the ${team.name} in the last mission.`);
   const rest = shuffle(
     alivePlayers(s)
       .map((p) => p.id)
@@ -1101,6 +1115,7 @@ function setSpeed(s: GameState, speed: number, ctx: Ctx, em: Emitter) {
     if (s.roundtable.revealRoleAt) s.roundtable.revealRoleAt = scale(s.roundtable.revealRoleAt);
   }
   if (s.minigame?.briefingEndsAt) s.minigame.briefingEndsAt = scale(s.minigame.briefingEndsAt);
+  if (s.endgame?.votingOpensAt && currentStep(s)?.kind === 'ENDGAME_DECISION') s.endgame.votingOpensAt = scale(s.endgame.votingOpensAt);
   for (const o of s.offers) if (o.status === 'pending') o.expiresAt = scale(o.expiresAt);
   s.speed = speed;
   em.pub('SPEED_CHANGED', { speed, closesAt: s.stepClosesAt });
@@ -1159,6 +1174,9 @@ function appendLoop(s: GameState, after: StepState, _ctx: Ctx, em: Emitter) {
 
 function checkEarlyEnd(s: GameState, ctx: Ctx, em: Emitter): boolean {
   if (s.status !== 'running' && s.status !== 'paused') return false;
+  // In the endgame nothing ends the game by itself: not even the last traitor going. Only a
+  // unanimous vote to end, or being down to two, does (and roles stay secret until then).
+  if (inEndgame(s)) return false;
   const t = aliveTraitorIds(s).length;
   const f = aliveFaithfulIds(s).length;
   if (t === 0) {
@@ -1380,6 +1398,15 @@ function banish(s: GameState, id: string, method: 'plurality' | 'random', ctx: C
   p.eliminatedBy = 'vote';
   p.eliminatedRole = role;
   voidOffersFor(s, id);
+  if (inEndgame(s)) {
+    // Endgame banishments keep their secret until the very end.
+    p.roleRevealed = false;
+    rt.phase = 'done';
+    rt.outcome = { banishedId: id, method, role: null, secret: true };
+    em.pub('PLAYER_BANISHED', { playerId: id, method, role: null, secret: true });
+    bumpDeadline(s, ctx, 30_000);
+    return;
+  }
   if (role === 'traitor') maybeForceRecruit(s);
   const shown = s.config.voting.revealRoleOnBanish ? role : null;
   if (s.theatre && shown) {
@@ -1434,6 +1461,11 @@ function maybeForceRecruit(s: GameState) {
 // Discussion before voting, and player-paced gates
 // ---------------------------------------------------------------------------
 
+/** The endgame has begun: the first endgame vote has opened. From then on roles stay secret and nothing ends the game early. */
+export function inEndgame(s: GameState): boolean {
+  return s.steps.some((x) => x.kind === 'ENDGAME_DECISION' && x.idx <= s.stepIndex && (x.status === 'active' || x.status === 'done'));
+}
+
 export function paced(s: GameState): boolean {
   return effectiveMode(timing(s)) === 'player_paced';
 }
@@ -1462,7 +1494,7 @@ const gateKey = (idx: number) => `${idx}:next`;
 function discussReady(s: GameState, a: PlayerState, ctx: Ctx, em: Emitter) {
   const rt = s.roundtable;
   if (currentStep(s)?.kind !== 'ROUNDTABLE' || rt?.phase !== 'debate') fail('The discussion is over.');
-  if (!isAlive(a)) fail('Only living players vote.', 403);
+  if (!isAlive(a)) fail('Only living players can vote.', 403);
   const list = (s.acks[discussKey(s.stepIndex)] ??= []);
   if (!list.includes(a.id)) list.push(a.id);
   const req = eligibleVoterIds(s);
@@ -1492,7 +1524,7 @@ export function gateOpen(s: GameState): boolean {
     case 'MORNING':
       return s.morning?.stepIdx === st.idx && s.morning.announced !== false;
     case 'NIGHT':
-      return s.night?.stepIdx === st.idx && !!s.night.ended;
+      return s.night?.stepIdx === st.idx && !!s.night.ended && !ultimatumPending(s);
     case 'ROUNDTABLE':
       return s.roundtable?.stepIdx === st.idx && s.roundtable.phase === 'done';
     case 'ENDGAME_DECISION':
@@ -1517,7 +1549,7 @@ function gateReady(s: GameState, a: PlayerState, ctx: Ctx, em: Emitter) {
 // Night, morning, recruitment (sections 3.4, 3.5)
 // ---------------------------------------------------------------------------
 
-function nightPick(s: GameState, a: PlayerState, kind: 'murder' | 'recruit', targetId: string | null, em: Emitter) {
+function nightPick(s: GameState, a: PlayerState, kind: 'murder' | 'recruit', targetId: string | null, ctx: Ctx, em: Emitter) {
   const st = currentStep(s);
   const night = s.night;
   if (st?.kind !== 'NIGHT' || !night) fail('It is not night.');
@@ -1525,13 +1557,75 @@ function nightPick(s: GameState, a: PlayerState, kind: 'murder' | 'recruit', tar
   if (kind === 'recruit' && !night!.recruitEnabled) fail('There is no recruitment tonight.');
   if (kind === 'murder' && night!.recruitOnly) fail('Tonight you recruit instead of murdering.');
   if (night!.ended) fail('The night is over.');
+  if (kind === 'recruit' && night!.recruitOnly) {
+    // The last traitor's choice is final: the letter goes out at once, and the night waits for the reply.
+    if (ultimatumFor(s, st!.idx)) fail('Your letter has already gone.');
+    if (targetId === null) fail('Choose someone.', 400);
+  }
   if (targetId !== null) {
     const t = player(s, targetId);
     if (!t || !isAlive(t) || roleOf(s, t.id) !== 'faithful') fail('That player cannot be chosen.', 400);
-    if (kind === 'murder' && !murderTargets(s).includes(targetId)) fail('Tonight you can only murder someone on the shortlist.', 400);
+    if (kind === 'murder' && !murderTargets(s).includes(targetId)) fail('Tonight you can only murder someone on the murder shortlist.', 400);
   }
   night!.picks[kind][a.id] = targetId;
   em.traitors('NIGHT_PICK', { kind, traitorId: a.id, targetId });
+  if (kind === 'recruit' && night!.recruitOnly && targetId) sendUltimatum(s, targetId, ctx, em);
+}
+
+/** How long the last traitor's chosen player has to answer. The night does not end while they decide. */
+function ultimatumMs(s: GameState): number {
+  const base = s.config.days === 1 ? 2 * 60_000 : 30 * 60_000;
+  return Math.max(30_000, base / (s.speed ?? 1));
+}
+
+function ultimatumFor(s: GameState, nightStepIdx: number): RecruitOffer | undefined {
+  return s.offers.find((o) => o.nightStepIdx === nightStepIdx && o.ultimatum);
+}
+
+function sendUltimatum(s: GameState, targetId: string, ctx: Ctx, em: Emitter): RecruitOffer {
+  const st = currentStep(s)!;
+  const expiresAt = new Date(ctx.now.getTime() + ultimatumMs(s)).toISOString();
+  const o: RecruitOffer = {
+    id: nextId(s, 'o'),
+    targetId,
+    nightStepIdx: st.idx,
+    status: 'pending',
+    createdAt: ctx.now.toISOString(),
+    expiresAt,
+    respondedAt: null,
+    ultimatum: true,
+  };
+  s.offers.push(o);
+  em.players('RECRUIT_OFFERED', [targetId], { offerId: o.id, expiresAt });
+  em.traitors('ULTIMATUM_SENT', { stepIndex: st.idx, targetId });
+  return o;
+}
+
+/** A recruit-only night whose chosen player is still deciding. */
+function ultimatumPending(s: GameState): boolean {
+  const st = currentStep(s);
+  if (st?.kind !== 'NIGHT' || !s.night?.recruitOnly) return false;
+  return ultimatumFor(s, st.idx)?.status === 'pending';
+}
+
+/**
+ * The night can't end while the chosen player is still deciding, so the morning tells the truth.
+ * If the last traitor never chose, the game chooses now and the night waits for that reply too.
+ * Returns true while the night must wait.
+ */
+function nightHeld(s: GameState, ctx: Ctx, em: Emitter): boolean {
+  const st = currentStep(s);
+  const night = s.night;
+  if (st?.kind !== 'NIGHT' || !night?.recruitOnly || night.stepIdx !== st.idx) return false;
+  let o = ultimatumFor(s, st.idx);
+  if (!o) {
+    const pool = aliveFaithfulIds(s);
+    if (!pool.length || aliveTraitorIds(s).length === 0) return false;
+    o = sendUltimatum(s, pick(pool, ctx.rng), ctx, em);
+  }
+  if (o.status !== 'pending' || !o.expiresAt) return false;
+  bumpDeadline(s, ctx, new Date(o.expiresAt).getTime() - ctx.now.getTime() + 1000);
+  return true;
 }
 
 export function unanimousPick(traitorIds: string[], picks: Record<string, string | null>): string | null {
@@ -1557,11 +1651,25 @@ function resolveNight(s: GameState, ctx: Ctx, em: Emitter) {
   if (recruit && recruit === murder) recruit = null;
   if (recruit && s.config.recruitment.mode === 'instead_of_murder') murder = null;
   const ultimatum = !!night?.recruitOnly;
+  let refused: string | null = null;
+  let recruitResult: { targetId: string; joined: boolean } | null = null;
   if (ultimatum) {
-    // The last traitor recruits instead of murdering. No choice by the end of the night: the game picks.
+    // The last traitor recruits instead of murdering. The letter went out during the night and the
+    // reply is in: joining needs nothing more; refusing (or never answering) means death at dawn.
     murder = null;
-    const pool = aliveFaithfulIds(s);
-    recruit ??= pool.length ? pick(pool, ctx.rng) : null;
+    recruit = null;
+    const o = ultimatumFor(s, st.idx);
+    if (o && o.status === 'pending') {
+      o.status = 'expired';
+      o.respondedAt = ctx.now.toISOString();
+      em.system('RECRUIT_RESPONDED', { offerId: o.id, targetId: o.targetId, accept: false, expired: true });
+    }
+    if (o && o.status !== 'void') {
+      const joined = o.status === 'accepted';
+      recruitResult = { targetId: o.targetId, joined };
+      const t = player(s, o.targetId);
+      if (!joined && t && isAlive(t)) refused = o.targetId;
+    }
   }
   // A shield blocks the murder. Only the traitors learn why; the morning just says nobody died.
   let blocked: string | null = null;
@@ -1572,6 +1680,8 @@ function resolveNight(s: GameState, ctx: Ctx, em: Emitter) {
   }
   s.lastBlocked = blocked ? { nightStepIdx: st.idx, targetId: blocked } : null;
   s.shields = [];
+  // Refusing the ultimatum is death; a shield doesn't help.
+  if (refused) murder = refused;
 
   if (murder) {
     const p = player(s, murder)!;
@@ -1594,7 +1704,7 @@ function resolveNight(s: GameState, ctx: Ctx, em: Emitter) {
       ...(ultimatum ? { ultimatum: true } : {}),
     });
   }
-  s.morning = { stepIdx: null, nightStepIdx: st.idx, victimId: murder, recruitTargetId: recruit };
+  s.morning = { stepIdx: null, nightStepIdx: st.idx, victimId: murder, recruitTargetId: recruit, recruitResult };
   em.system('MURDER_RESOLVED', { stepIndex: st.idx, victimId: murder, blockedId: blocked, recruitTargetId: recruit, picks: night?.picks ?? null });
 }
 
@@ -1615,8 +1725,8 @@ function openMorning(s: GameState, idx: number, ctx: Ctx, em: Emitter) {
 }
 
 /** Staged mornings: a pause, then one arrival every this many ms (the table screen and phones animate to these times). */
-export const MORNING_LEAD_MS = 2_500;
-export const MORNING_ARRIVAL_MS = 1_200;
+export const MORNING_LEAD_MS = 5_000;
+export const MORNING_ARRIVAL_MS = 2_800;
 
 function announceMorning(s: GameState, ctx: Ctx, em: Emitter) {
   const m = s.morning!;
@@ -1625,6 +1735,7 @@ function announceMorning(s: GameState, ctx: Ctx, em: Emitter) {
   m.announceAt = null;
   const victimRole = m.victimId && s.config.voting.revealRoleOnMurder ? roleOf(s, m.victimId) : null;
   em.pub('MORNING_ANNOUNCEMENT', { stepIndex: idx, victimId: m.victimId, role: victimRole });
+  if (m.recruitResult) em.traitors('RECRUIT_RESULT', { stepIndex: idx, targetId: m.recruitResult.targetId, joined: m.recruitResult.joined });
   const expires = new Date(ctx.now.getTime() + (s.config.recruitment.offerTimeoutMinutes * 60_000) / (s.speed ?? 1)).toISOString();
   for (const o of s.offers) {
     if (o.status === 'pending' && o.nightStepIdx === m.nightStepIdx && o.expiresAt === null) {
@@ -1655,6 +1766,8 @@ function respondOffer(s: GameState, a: PlayerState, offerId: string, accept: boo
 
 function onDecline(s: GameState, targetId: string, ultimatum: boolean, ctx: Ctx, em: Emitter) {
   if (!ultimatum && s.config.recruitment.onDecline !== 'murder_target') return;
+  // An ultimatum refused during the night is carried out at dawn, and the morning says so.
+  if (ultimatum && currentStep(s)?.kind === 'NIGHT') return;
   const p = player(s, targetId);
   if (!p || !isAlive(p)) return;
   p.status = 'murdered';
@@ -1691,8 +1804,10 @@ function scrubPlayerFromStep(s: GameState, id: string) {
 function castEndgameVote(s: GameState, a: PlayerState, choice: 'END' | 'CONTINUE', ctx: Ctx, em: Emitter) {
   const st = currentStep(s);
   if (st?.kind !== 'ENDGAME_DECISION' || !s.endgame) fail('There is no endgame vote right now.');
-  if (s.endgame!.result) fail('The endgame vote has closed.');
+  if (s.endgame!.result || s.endgame!.phase === 'revealing') fail('The endgame vote has closed.');
+  if (s.endgame!.phase === 'intro') fail('The vote hasn’t opened yet.');
   if (!isAlive(a)) fail('Only living players can vote.', 403);
+  if (a.id in s.endgame!.votes) fail('Your choice is locked in.');
   s.endgame!.votes[a.id] = choice;
   if (a.inactive) a.inactive = false;
   em.system('ENDGAME_VOTE_CAST', { voterId: a.id, choice });
@@ -1700,9 +1815,80 @@ function castEndgameVote(s: GameState, a: PlayerState, choice: 'END' | 'CONTINUE
   maybeAutoClose(s, ctx, em);
 }
 
+/** Theatre: explain the endgame before anyone chooses. Timed games open the vote after a pause; paced games when everyone is ready. */
+const ENDGAME_INTRO_MS = 60_000;
+const ENDGAME_INTRO_MIN_MS = 15_000;
+const ENDGAME_REVEAL_LEAD_MS = 3_000;
+const ENDGAME_REVEAL_MS = 2_500;
+
+function openEndgameIntro(s: GameState, ctx: Ctx, em: Emitter) {
+  const eg = s.endgame!;
+  eg.phase = 'intro';
+  eg.votingOpensAt = paced(s) ? null : new Date(ctx.now.getTime() + Math.max(ENDGAME_INTRO_MIN_MS, ENDGAME_INTRO_MS / (s.speed ?? 1))).toISOString();
+  em.pub('ENDGAME_INTRO', { stepIndex: eg.stepIdx, votingOpensAt: eg.votingOpensAt });
+  if (eg.votingOpensAt) bumpDeadline(s, ctx, new Date(eg.votingOpensAt).getTime() - ctx.now.getTime() + 90_000);
+}
+
+function openEndgameVoting(s: GameState, ctx: Ctx, em: Emitter) {
+  const eg = s.endgame!;
+  if (eg.phase !== 'intro') return;
+  eg.phase = 'voting';
+  eg.votingOpensAt = null;
+  em.pub('ENDGAME_VOTING_OPENED', { stepIndex: eg.stepIdx });
+  bumpDeadline(s, ctx, 90_000);
+}
+
+function endgameIntroReady(s: GameState, a: PlayerState, ctx: Ctx, em: Emitter) {
+  const eg = s.endgame;
+  if (!eg || eg.phase !== 'intro') fail('The vote is already open.');
+  if (!isAlive(a)) fail('Only the living decide.', 403);
+  const list = (s.acks[discussKey(s.stepIndex)] ??= []);
+  if (!list.includes(a.id)) list.push(a.id);
+  const req = eligibleVoterIds(s);
+  em.pub('DISCUSS_PROGRESS', { stepIndex: s.stepIndex, readyIds: list.filter((id) => req.includes(id)) });
+  if (paced(s) && req.length > 0 && req.every((id) => list.includes(id))) openEndgameVoting(s, ctx, em);
+}
+
+/** Close the endgame vote. With theatre on, the choices are turned over one by one (no names) before the verdict. */
 function closeEndgame(s: GameState, ctx: Ctx, em: Emitter) {
   const eg = s.endgame!;
   if (eg.result) return;
+  if (eg.phase === undefined || !s.theatre) return settleEndgame(s, ctx, em);
+  if (eg.phase === 'revealing') return;
+  const alive = new Set(alivePlayers(s).map((p) => p.id));
+  const cast = Object.entries(eg.votes).filter(([id]) => alive.has(id)).map(([, c]) => c);
+  eg.phase = 'revealing';
+  eg.votingOpensAt = null;
+  eg.revealOrder = shuffle(cast, ctx.rng);
+  eg.revealShown = 0;
+  eg.revealNextAt = new Date(ctx.now.getTime() + ENDGAME_REVEAL_LEAD_MS).toISOString();
+  em.pub('ENDGAME_REVEAL_STARTED', { stepIndex: eg.stepIdx, total: cast.length });
+  bumpDeadline(s, ctx, ENDGAME_REVEAL_LEAD_MS + cast.length * ENDGAME_REVEAL_MS + 60_000);
+  tickEndgameReveal(s, ctx, em);
+}
+
+function tickEndgameReveal(s: GameState, ctx: Ctx, em: Emitter) {
+  const eg = s.endgame;
+  let guard = 0;
+  while (eg && eg.phase === 'revealing' && !eg.result && eg.revealNextAt && ctx.now.getTime() >= new Date(eg.revealNextAt).getTime() && guard++ < 100) {
+    const order = eg.revealOrder ?? [];
+    const shown = eg.revealShown ?? 0;
+    if (shown < order.length) {
+      eg.revealShown = shown + 1;
+      em.pub('ENDGAME_CHOICE_REVEALED', { index: shown + 1, total: order.length, choice: order[shown]! });
+      eg.revealNextAt = new Date(new Date(eg.revealNextAt).getTime() + ENDGAME_REVEAL_MS).toISOString();
+    } else {
+      eg.revealNextAt = null;
+      settleEndgame(s, ctx, em);
+    }
+  }
+}
+
+function settleEndgame(s: GameState, ctx: Ctx, em: Emitter) {
+  const eg = s.endgame!;
+  if (eg.result) return;
+  if (eg.revealOrder) eg.revealShown = eg.revealOrder.length;
+  eg.revealNextAt = null;
   const eligible = eligibleVoterIds(s);
   const alive = alivePlayers(s).map((p) => p.id);
   const end = alive.filter((id) => eg.votes[id] === 'END').length;
@@ -1760,6 +1946,9 @@ function setupMission(s: GameState, ctx: Ctx) {
   const state = mod.setup({ participants, teams: mg.teams, rng: ctx.rng, now: ctx.now, oneDay: s.config.days === 1, usedContent: s.usedContent ?? [] });
   if (mod.contentIds) s.usedContent = [...(s.usedContent ?? []), ...mod.contentIds(state)];
   mg.state = state;
+  // Question clocks: make room on the mission clock for every question to run its full time.
+  const most = mod.maxMs?.(state);
+  if (most && s.stepClosesAt) bumpDeadline(s, ctx, most + 60_000);
 }
 
 // ---------------------------------------------------------------------------
@@ -1842,7 +2031,7 @@ function miniGameAction(s: GameState, a: PlayerState, action: unknown, ctx: Ctx,
   const mg = s.minigame;
   if (st?.kind !== 'MINIGAME' || !mg || mg.stepIdx !== st.idx) fail('There is no mission right now.');
   if (mg!.status !== 'active') fail('This mission is over.');
-  if (mg!.phase === 'briefing') fail("The mission hasn't started yet. Tap Ready on the briefing.");
+  if (mg!.phase === 'briefing') fail('The mission hasn’t started yet. Tap “I’m ready” on the briefing.');
   if (!inGame(a)) fail('Not in the game.', 403);
   const mod = getModule(mg!.module);
   const res = mod.handleAction(mg!.state, viewerInfo(s, a), action, { now: ctx.now, rng: ctx.rng, teams: mg!.teams });
@@ -1925,6 +2114,7 @@ function tick(s: GameState, ctx: Ctx, em: Emitter) {
     else if (s.night && !s.night.ended) {
       s.night.ended = true;
       em.pub('NIGHT_ENDED', { stepIndex: st.idx });
+      nightHeld(s, ctx, em);
     }
     return;
   }
@@ -1958,8 +2148,17 @@ function tick(s: GameState, ctx: Ctx, em: Emitter) {
         return advance(s, ctx, em, 'resolve');
     }
   }
+  if (st.kind === 'ENDGAME_DECISION' && s.endgame && !s.endgame.result) {
+    const eg = s.endgame;
+    if (eg.phase === 'intro' && eg.votingOpensAt && now >= new Date(eg.votingOpensAt).getTime()) openEndgameVoting(s, ctx, em);
+    if (eg.phase === 'revealing') tickEndgameReveal(s, ctx, em);
+    if (s.status !== 'running') return;
+  }
   if (!due) return;
-  if (st.kind === 'ENDGAME_DECISION' && s.endgame && !s.endgame.result) return closeEndgame(s, ctx, em);
+  if (st.kind === 'ENDGAME_DECISION' && s.endgame && !s.endgame.result) {
+    if (s.endgame.phase === 'revealing') return settleEndgame(s, ctx, em);
+    return closeEndgame(s, ctx, em);
+  }
   if (st.kind === 'FINALE') return;
   advance(s, ctx, em, 'resolve');
 }
@@ -1994,6 +2193,10 @@ export function nextWakeAt(s: GameState): string | null {
     if (s.roundtable.phase === 'farewell' && s.roundtable.revealRoleAt) times.push(new Date(s.roundtable.revealRoleAt).getTime());
   }
   if (s.morning?.announced === false && s.morning.announceAt && currentStep(s)?.kind === 'MORNING') times.push(new Date(s.morning.announceAt).getTime());
+  if (s.endgame && !s.endgame.result && currentStep(s)?.kind === 'ENDGAME_DECISION') {
+    if (s.endgame.phase === 'intro' && s.endgame.votingOpensAt) times.push(new Date(s.endgame.votingOpensAt).getTime());
+    if (s.endgame.phase === 'revealing' && s.endgame.revealNextAt) times.push(new Date(s.endgame.revealNextAt).getTime());
+  }
   for (const o of s.offers) if (o.status === 'pending' && o.expiresAt) times.push(new Date(o.expiresAt).getTime());
   const mg = s.minigame;
   if (mg && mg.status === 'active' && currentStep(s)?.kind === 'MINIGAME') {

@@ -76,13 +76,13 @@ export function GateBar({ s, g }: { s: ViewerState; g: GameHook }) {
     kind === 'NIGHT'
       ? 'I’m ready for the next day'
       : kind === 'MORNING'
-        ? 'Ready for the day'
+        ? 'I’m ready for the day'
         : next === 'ROUNDTABLE'
-          ? 'Ready for the round table'
+          ? 'I’m ready for the round table'
           : next === 'NIGHT'
-            ? 'Ready for nightfall'
+            ? 'I’m ready for nightfall'
             : next === 'MINIGAME'
-              ? 'Ready for the mission'
-              : 'Ready to continue';
+              ? 'I’m ready for the mission'
+              : 'I’m ready to continue';
   return <ReadyPanel s={s} g={g} ready={s.gate} stage="next" label={label} />;
 }

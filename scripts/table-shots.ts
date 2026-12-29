@@ -65,7 +65,9 @@ const keyOf = (s: S) => {
           ? `${st.announced}`
           : st.kind === 'NIGHT'
             ? `${st.ended}`
-            : '';
+            : st.kind === 'ENDGAME_DECISION'
+              ? `${st.phase}-${(st.revealed as unknown[] | undefined)?.length ?? 0}-${(st.result as { decision?: string } | null)?.decision ?? ''}`
+              : '';
   return `${s.game.stepIndex}-${st.kind}-${extra}`;
 };
 
@@ -75,7 +77,7 @@ const phoneShots = new Set(['ROUNDTABLE-debate', 'ROUNDTABLE-voting', 'ROUNDTABL
 const started = Date.now();
 let lastKey = '';
 let sameSince = Date.now();
-while (Date.now() - started < 9 * 60_000) {
+while (Date.now() - started < 14 * 60_000) {
   const s = await state();
   const k = keyOf(s);
   if (k !== lastKey) {
@@ -118,7 +120,8 @@ while (Date.now() - started < 9 * 60_000) {
     const target = (r.allowedTargets ?? s.players.filter((p) => p.publicStatus === 'alive').map((p) => p.id)).find((id) => id !== s.me.id);
     if (target) await act({ type: 'CastVote', round: r.round, targetId: target });
   } else if (st.kind === 'ROUNDTABLE' && st.phase === 'farewell' && (st.outcome as { banishedId: string }).banishedId === s.me.id) await act({ type: 'RevealMyRole', stepIndex: idx });
-  else if (st.kind === 'ENDGAME_DECISION' && alive && !st.myChoice) await act({ type: 'CastEndgameVote', choice: 'END' });
+  else if (st.kind === 'ENDGAME_DECISION' && st.phase === 'intro' && alive && st.intro && !st.intro.iAmReady) await act({ type: 'Ack', stepIndex: idx, stage: 'discuss' });
+  else if (st.kind === 'ENDGAME_DECISION' && st.phase === 'voting' && alive && !st.myChoice) await act({ type: 'CastEndgameVote', choice: st.continued ? 'END' : 'CONTINUE' }); // banish again once, to show a secret banishment
   // Missions and nights run on a clock: jump ahead once the scene is captured. Anything stuck: the host moves it on.
   if (st.kind === 'MINIGAME' && st.phase === 'live' && st.status === 'active' && Date.now() - sameSince > 6000) await warp(16);
   if (st.kind === 'NIGHT' && !st.ended && Date.now() - sameSince > 6000) await warp(8);
@@ -129,6 +132,7 @@ while (Date.now() - started < 9 * 60_000) {
   await tv.waitForTimeout(500);
 }
 console.log(`scenes: ${seen.size}, game ${code}`);
+if (!(await state()).outcome) console.log('note: the game had not finished when the time limit ran out');
 await browser.close();
 if (errors.length) {
   console.error(errors.join('\n'));

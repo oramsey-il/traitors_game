@@ -34,7 +34,8 @@ export function perturb(s: GameState, viewerId: string | null, rng: Rng): GameSt
   if (!viewerIsTraitor) {
     const hidden = p.players.filter((x) => {
       if (x.id === viewerId) return false;
-      if (x.status === 'banished' && p.config.voting.revealRoleOnBanish) return false;
+      // Banished players' roles are public once revealed; not during their last words, and never in the endgame.
+      if (x.status === 'banished' && p.config.voting.revealRoleOnBanish && x.roleRevealed !== false) return false;
       if (x.status === 'murdered' && p.config.voting.revealRoleOnMurder) return false;
       return !!p.roles[x.id];
     });
@@ -85,11 +86,20 @@ export function perturb(s: GameState, viewerId: string | null, rng: Rng): GameSt
   // 3. Other players' endgame choices before the result.
   if (p.endgame && !p.endgame.result) {
     for (const id of Object.keys(p.endgame.votes)) if (id !== viewerId) p.endgame.votes[id] = rng.int(2) ? 'END' : 'CONTINUE';
+    // Choices not yet turned over could be anything.
+    if (p.endgame.revealOrder) {
+      const shown = p.endgame.revealShown ?? 0;
+      p.endgame.revealOrder = p.endgame.revealOrder.map((c, i) => (i < shown ? c : rng.int(2) ? 'END' : 'CONTINUE'));
+    }
   }
 
   // 4. Offers to other players.
-  p.offers = p.offers.filter((o) => o.targetId === viewerId);
-  if (p.morning) p.morning.recruitTargetId = null;
+  // Traitors see their own ultimatum (who it went to, and the answer); everyone else sees only offers made to them.
+  p.offers = p.offers.filter((o) => o.targetId === viewerId || (viewerIsTraitor && o.ultimatum));
+  if (p.morning) {
+    p.morning.recruitTargetId = null;
+    if (!viewerIsTraitor) p.morning.recruitResult = rng.int(2) ? null : { targetId: p.players[rng.int(p.players.length)]!.id, joined: rng.int(2) === 0 };
+  }
 
   // 5. Other players' secret missions, their results and rewards; the deal plan; other players' shields.
   const statuses = ['active', 'succeeded', 'failed'] as const;
@@ -168,7 +178,9 @@ export function simulateGame(opts: SimOptions): SimResult {
       if (e.type === 'MURDER_RESOLVED' && e.payload.victimId) {
         const traitors = s.players.filter((x) => isAlive(x) && s.roles[x.id]?.role === 'traitor').map((x) => x.id);
         const picks = s.night?.picks.murder ?? {};
-        if (!traitors.every((t) => picks[t] === e.payload.victimId)) errors.push('murder without unanimity');
+        // A refused ultimatum is a murder nobody picked: the target chose death.
+        const refused = !!s.night?.recruitOnly && s.offers.some((o) => o.ultimatum && o.targetId === e.payload.victimId && o.nightStepIdx === s.night!.stepIdx);
+        if (!refused && !traitors.every((t) => picks[t] === e.payload.victimId)) errors.push('murder without unanimity');
       }
     }
     s = res.state;

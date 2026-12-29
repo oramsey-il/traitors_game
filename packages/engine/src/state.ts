@@ -55,7 +55,7 @@ export interface RoundtableState {
   votingOpensAt: string | null;
   rounds: VoteRound[];
   revealNextAt: string | null;
-  outcome: { banishedId: string | null; method: 'plurality' | 'random' | 'none'; role: Role | null } | null;
+  outcome: { banishedId: string | null; method: 'plurality' | 'random' | 'none'; role: Role | null; secret?: boolean } | null;
 }
 
 export interface NightState {
@@ -94,12 +94,22 @@ export interface MorningState {
   announced?: boolean;
   /** The order the living arrive in (public, shuffled). */
   arrivalOrder?: string[];
+  /** The last traitor's ultimatum that night, for the traitors' morning card. */
+  recruitResult?: { targetId: string; joined: boolean } | null;
 }
 
 export interface EndgameState {
   stepIdx: number;
   votes: Record<string, 'END' | 'CONTINUE'>;
   result: { end: number; cont: number; decision: 'end' | 'continue' } | null;
+  /** Theatre: an explanation first, then the vote, then the choices turned over one by one. Undefined in older games = voting. */
+  phase?: 'intro' | 'voting' | 'revealing';
+  /** Timed games: when the explanation gives way to the vote. */
+  votingOpensAt?: string | null;
+  /** The choices in a shuffled order, with no names, turned over one at a time. */
+  revealOrder?: Array<'END' | 'CONTINUE'>;
+  revealShown?: number;
+  revealNextAt?: string | null;
 }
 
 export interface ShortlistState {

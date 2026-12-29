@@ -21,6 +21,7 @@ import {
   gateReadyIds,
   gateRequired,
   inBriefing,
+  inEndgame,
   isShortlistMission,
   miniGameViewerInfo,
   murderTargets,
@@ -129,7 +130,9 @@ export function project(
       rehearsal: s.config.rehearsal.enabled,
       speed: s.speed ?? 1,
       buzz: s.lastBuzz ? { ...s.lastBuzz } : null,
-      traitorCount: s.traitorCount,
+      // Never public: how many traitors there are is part of the jeopardy.
+      traitorCount: null,
+      inEndgame: inEndgame(s),
       aliveCount: s.players.filter(isAlive).length,
       commitmentHash: s.commitment?.hash ?? null,
       oneDay: s.config.days === 1,
@@ -163,7 +166,7 @@ export function project(
     traitors: traitorIds,
     channels: meVisible ? channelsFor(s, meVisible.id) : [],
     outcome: finished ? outcomeView(s, opts.verifyCommitment) : null,
-    lobby: s.status === 'lobby' ? lobbyView(s) : null,
+    lobby: s.status === 'lobby' ? lobbyView(s, !!me?.isHost) : null,
     host: meVisible?.isHost ? hostView(s) : null,
   };
 }
@@ -212,7 +215,7 @@ function stepView(s: GameState, me: PlayerState | null): StepView | null {
         currentRound: last.round,
         rounds,
         myVote: me ? (last.votes[me.id] ?? null) : null,
-        outcome: rt.outcome ? { banishedId: rt.outcome.banishedId, method: rt.outcome.method, role: rt.outcome.role } : null,
+        outcome: rt.outcome ? { banishedId: rt.outcome.banishedId, method: rt.outcome.method, role: rt.outcome.role, secret: !!rt.outcome.secret } : null,
       };
     }
     case 'NIGHT': {
@@ -234,6 +237,8 @@ function stepView(s: GameState, me: PlayerState | null): StepView | null {
         announced,
         arrivalOrder: m?.arrivalOrder ? [...m.arrivalOrder] : null,
         announceAt: announced ? null : (m?.announceAt ?? null),
+        // Traitors only, once the news is out: did last night's ultimatum work?
+        recruitResult: announced && m?.recruitResult && me && roleOf(s, me.id) === 'traitor' ? { ...m.recruitResult } : null,
       };
     }
     case 'MINIGAME': {
@@ -267,13 +272,20 @@ function stepView(s: GameState, me: PlayerState | null): StepView | null {
     case 'ENDGAME_DECISION': {
       const eg = s.endgame;
       if (!eg || eg.stepIdx !== st.idx) return null;
+      const shown = eg.revealOrder ? eg.revealOrder.slice(0, eg.revealShown ?? 0) : [];
       return {
         kind: 'ENDGAME_DECISION',
-        phase: eg.result ? 'done' : 'voting',
+        phase: eg.result ? 'done' : (eg.phase ?? 'voting'),
         eligibleVoterIds: eligibleVoterIds(s),
         votedIds: Object.keys(eg.votes),
         myChoice: me ? (eg.votes[me.id] ?? null) : null,
         result: eg.result ? { ...eg.result } : null,
+        votingOpensAt: eg.phase === 'intro' ? (eg.votingOpensAt ?? null) : null,
+        intro: eg.phase === 'intro' && paced(s) ? readyView(discussionReady(s), eligibleVoterIds(s), me) : null,
+        revealed: eg.result ? [...(eg.revealOrder ?? [])] : shown,
+        revealTotal: eg.revealOrder?.length ?? null,
+        alive: s.players.filter(isAlive).length,
+        continued: s.extraLoops,
       };
     }
     case 'FINALE':
@@ -337,6 +349,7 @@ function lairView(s: GameState, me: PlayerState, traitorIds: string[]): LairView
           recruitEnabled: night.recruitEnabled,
           recruitOnly: !!night.recruitOnly,
           murderTargets: night.recruitOnly ? [] : murderTargets(s),
+          ultimatum: night.recruitOnly ? ultimatumView(s, night.stepIdx) : null,
           shortlistOnly: shortlistTonight(s),
           picks: { murder: only(night.picks.murder), recruit: only(night.picks.recruit) },
           consensus: {
@@ -346,6 +359,12 @@ function lairView(s: GameState, me: PlayerState, traitorIds: string[]): LairView
         }
       : null,
   };
+}
+
+function ultimatumView(s: GameState, nightStepIdx: number): { targetId: string; status: 'pending' | 'joined' | 'refused' } | null {
+  const o = s.offers.find((x) => x.nightStepIdx === nightStepIdx && x.ultimatum);
+  if (!o) return null;
+  return { targetId: o.targetId, status: o.status === 'pending' ? 'pending' : o.status === 'accepted' ? 'joined' : 'refused' };
 }
 
 function outcomeView(s: GameState, verify?: (canonical: string, salt: string) => string): OutcomeView | null {
@@ -360,15 +379,17 @@ function outcomeView(s: GameState, verify?: (canonical: string, salt: string) =>
   };
 }
 
-function lobbyView(s: GameState) {
+function lobbyView(s: GameState, isHost: boolean) {
   const approved = s.players.filter((p) => p.status === 'approved').length;
   const n = approved >= 5 ? approved : s.config.players.target;
   const { plan, viability } = previewPlan(s.config, n);
   return {
-    config: s.config,
+    // Only the host sees a fixed traitor count they chose; everyone else sees "auto".
+    config: isHost ? s.config : { ...s.config, traitors: { ...s.config.traitors, count: 'auto' as const } },
     plan: plan.map((p, idx) => ({ idx, kind: p.kind, day: p.day, round: p.round, status: 'pending' as const, module: s.config.miniGames.shuffle ? null : p.module, variant: p.variant })),
     viability: {
-      traitors: viability.traitors,
+      // The number of traitors is never shown, not even in the lobby.
+      traitors: null,
       aliveAtFinalRoundStart: viability.aliveAtFinalRoundStart,
       aliveAtEndgame: viability.aliveAtEndgame,
       warnings: viability.warnings,

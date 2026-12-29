@@ -2,6 +2,7 @@ import { HISTORY_HARD } from '../src/content/history2';
 import { describe, expect, it } from 'vitest';
 import { MINIGAMES, type MiniGameModule, matchAnswer, normalise, seededRng } from '../src';
 import { QUIZ } from '../src/content/quiz';
+import { QUESTION_MS } from '../src/minigames/common';
 import { HISTORY } from '../src/content/history';
 import { RARE } from '../src/content/rare';
 import { Harness } from './helpers';
@@ -112,7 +113,7 @@ describe.each(NEW)('%s', (id) => {
     expect(t).toEqual(f);
   });
 
-  it('a round locks on the grace timer once a majority has answered', () => {
+  it('one evening: each question stays open 4 minutes unless everyone answers', () => {
     const rng = seededRng(3);
     const now = new Date('2026-12-28T19:00:00Z');
     let state = mod.setup({ participants, teams, rng, now, oneDay: true, usedContent: [] });
@@ -122,12 +123,28 @@ describe.each(NEW)('%s', (id) => {
       if ('error' in r) throw new Error(r.error);
       state = r.state;
     }
-    const wake = mod.nextWake!(state);
-    expect(wake).toBe(new Date(now.getTime() + 30_000).toISOString());
-    expect(mod.onTick!(state, { now: new Date(now.getTime() + 29_000), rng, teams })).toBeNull();
-    const r = mod.onTick!(state, { now: new Date(now.getTime() + 30_000), rng, teams });
+    const at = (ms: number) => new Date(now.getTime() + ms);
+    expect(mod.nextWake!(state)).toBe(at(QUESTION_MS).toISOString());
+    expect(mod.onTick!(state, { now: at(QUESTION_MS - 1000), rng, teams })).toBeNull();
+    const r = mod.onTick!(state, { now: at(QUESTION_MS), rng, teams });
     expect(r).not.toBeNull();
-    expect(mod.nextWake!(r!.state)).toBeNull();
+    // The next question gets its own full 4 minutes.
+    expect(mod.nextWake!(r!.state)).toBe(at(2 * QUESTION_MS).toISOString());
+    expect(mod.maxMs!(state)).toBeGreaterThanOrEqual(3 * QUESTION_MS);
+  });
+
+  it('several days: a round locks 10 minutes after a majority has answered', () => {
+    const rng = seededRng(3);
+    const now = new Date('2026-12-28T19:00:00Z');
+    let state = mod.setup({ participants, teams, rng, now, oneDay: false, usedContent: [] });
+    const action = id === 'rare_finds' ? { type: 'answer', text: 'x' } : { type: 'answer', option: 0 };
+    for (const p of ['f1', 't1']) {
+      const r = mod.handleAction(state, byId.get(p)!, action, { now, rng, teams });
+      if ('error' in r) throw new Error(r.error);
+      state = r.state;
+    }
+    expect(mod.nextWake!(state)).toBe(new Date(now.getTime() + 10 * 60_000).toISOString());
+    expect(mod.maxMs!(state)).toBeNull();
   });
 });
 

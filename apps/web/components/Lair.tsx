@@ -12,6 +12,13 @@ export function Lair({ s, g }: { s: ViewerState; g: GameHook }) {
   const night = lair.night;
 
   async function pick(kind: 'murder' | 'recruit', targetId: string) {
+    if (night?.recruitOnly) {
+      // The last traitor's letter goes out the moment they choose.
+      if (!confirm(`Send the ultimatum to ${byId(targetId)?.name}? It goes now, and you can’t take it back.`)) return;
+      const r = await g.act({ type: 'SubmitNightPick', kind, targetId });
+      if (!r.ok) toast(r.error);
+      return;
+    }
     const current = night?.picks[kind][s.me!.id] ?? null;
     const r = await g.act({ type: 'SubmitNightPick', kind, targetId: current === targetId ? null : targetId });
     if (!r.ok) toast(r.error);
@@ -43,9 +50,7 @@ export function Lair({ s, g }: { s: ViewerState; g: GameHook }) {
         <PlayerPicker players={targets} selected={night.picks[kind][s.me!.id] ?? null} onPick={(id) => pick(kind, id)} disabled={!lair.canAct} marks={all} />
         <p className={`mt-2 rounded-lg p-2 text-center text-sm ${consensus ? 'bg-traitor/25 text-traitor' : 'bg-black/30 text-muted'}`}>
           {consensus
-            ? night.recruitOnly
-              ? `You have chosen ${byId(consensus)?.name}. The ultimatum goes out when night ends.`
-              : `You all agree on ${byId(consensus)?.name}. It happens when night ends.`
+            ? `You all agree on ${byId(consensus)?.name}. It happens when the night ends.`
             : 'No agreement yet. If you don’t all pick the same person, nothing happens.'}
         </p>
       </div>
@@ -80,7 +85,7 @@ export function Lair({ s, g }: { s: ViewerState; g: GameHook }) {
           <Title
             sub={
               night.shortlistOnly
-                ? 'Tonight you may only murder someone on the shortlist, and shields don’t count. Pick together; tap again to clear.'
+                ? 'Tonight you may only murder someone on the murder shortlist, and shields don’t count. Pick together; tap again to clear.'
                 : 'Pick together. Tap again to clear your pick. Nothing happens until the night ends.'
             }
           >
@@ -91,10 +96,22 @@ export function Lair({ s, g }: { s: ViewerState; g: GameHook }) {
       ) : null}
       {night?.recruitOnly ? (
         <Card className="border-traitor/60">
-          <Title sub="Tonight there is no murder. Choose one Faithful to recruit. In the morning they get an ultimatum: join you, or be murdered. If you don’t choose by the end of the night, the game chooses for you.">
+          <Title sub="Tonight there is no murder. Choose one Faithful to recruit: they get your ultimatum at once (join you, or be murdered tonight). The night doesn’t end until they answer. If you don’t choose, the game chooses for you when the night ends.">
             You are the last traitor
           </Title>
-          {picker('recruit')}
+          {night.ultimatum ? (
+            <p
+              className={`mt-3 rounded-lg p-3 text-center text-sm ${night.ultimatum.status === 'pending' ? 'bg-black/30' : night.ultimatum.status === 'joined' ? 'bg-traitor/25 text-traitor' : 'bg-black/40 text-muted'}`}
+            >
+              {night.ultimatum.status === 'pending'
+                ? `Your letter has gone to ${byId(night.ultimatum.targetId)?.name}. Waiting for their answer…`
+                : night.ultimatum.status === 'joined'
+                  ? `${byId(night.ultimatum.targetId)?.name} accepted. They are one of you now.`
+                  : `${byId(night.ultimatum.targetId)?.name} refused. They will not see the morning.`}
+            </p>
+          ) : (
+            picker('recruit')
+          )}
         </Card>
       ) : night?.recruitEnabled ? (
         <Card className="border-traitor/40">

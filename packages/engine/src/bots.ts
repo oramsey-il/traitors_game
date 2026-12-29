@@ -29,6 +29,8 @@ export function botCommand(s: GameState, botId: string, rng: Rng): Command | nul
   if (paced(s) && isAlive(me)) {
     if (st.kind === 'ROUNDTABLE' && s.roundtable?.phase === 'debate' && !(s.acks[`${st.idx}:discuss`] ?? []).includes(botId) && rng.int(3) === 0)
       return { type: 'Ack', actorId: botId, stepIndex: st.idx, stage: 'discuss' };
+    if (st.kind === 'ENDGAME_DECISION' && s.endgame?.phase === 'intro' && !(s.acks[`${st.idx}:discuss`] ?? []).includes(botId) && rng.int(3) === 0)
+      return { type: 'Ack', actorId: botId, stepIndex: st.idx, stage: 'discuss' };
     if (gateOpen(s) && !(s.acks[`${st.idx}:next`] ?? []).includes(botId) && rng.int(2) === 0) return { type: 'Ack', actorId: botId, stepIndex: st.idx, stage: 'next' };
   }
 
@@ -77,6 +79,8 @@ export function botCommand(s: GameState, botId: string, rng: Rng): Command | nul
     }
     case 'NIGHT': {
       if (!traitor || !isAlive(me) || !s.night || s.night.ended) return null;
+      // The last traitor's letter, once sent, is final.
+      if (s.night.recruitOnly && s.offers.some((o) => o.nightStepIdx === s.night!.stepIdx && o.ultimatum)) return null;
       const faithful = s.night.recruitOnly ? aliveFaithfulIds(s) : murderTargets(s);
       if (faithful.length === 0) return null;
       const partners = aliveTraitorIds(s).filter((id) => id !== botId);
@@ -101,6 +105,7 @@ export function botCommand(s: GameState, botId: string, rng: Rng): Command | nul
     case 'ENDGAME_DECISION': {
       const eg = s.endgame;
       if (!eg || eg.result || !isAlive(me) || botId in eg.votes) return null;
+      if (eg.phase === 'intro' || eg.phase === 'revealing') return null;
       return { type: 'CastEndgameVote', actorId: botId, choice: rng.int(10) < 7 ? 'END' : 'CONTINUE' };
     }
     case 'MINIGAME': {

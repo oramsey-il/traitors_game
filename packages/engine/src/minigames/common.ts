@@ -21,6 +21,33 @@ export function roundReady(answered: number, size: number, majorityAt: string | 
   return now.getTime() >= new Date(majorityAt).getTime() + grace;
 }
 
+/** One-evening games: each question (or round) is open this long, unless everyone answers sooner. */
+export const QUESTION_MS = 4 * 60_000;
+
+interface RoundClock {
+  memberIds: string[];
+  majorityAt: string | null;
+  openedAt?: string | null;
+}
+interface ClockRule {
+  grace: number;
+  /** Set in one-evening games: a fixed clock per question from when it opens. Absent = the majority-and-grace rule. */
+  questionMs?: number;
+}
+
+/** Whether a team's current round should lock now. */
+export function roundDue(answered: number, t: RoundClock, rule: ClockRule, now: Date): boolean {
+  if (answered >= t.memberIds.length) return true;
+  if (rule.questionMs && t.openedAt) return now.getTime() >= new Date(t.openedAt).getTime() + rule.questionMs;
+  return roundReady(answered, t.memberIds.length, t.majorityAt, rule.grace, now);
+}
+
+/** When the team's current round will lock if not everyone answers. */
+export function roundLocksAt(t: RoundClock, rule: ClockRule): string | null {
+  if (rule.questionMs && t.openedAt) return new Date(new Date(t.openedAt).getTime() + rule.questionMs).toISOString();
+  return locksAt(t.majorityAt, rule.grace);
+}
+
 export function locksAt(majorityAt: string | null, grace: number): string | null {
   return majorityAt ? new Date(new Date(majorityAt).getTime() + grace).toISOString() : null;
 }

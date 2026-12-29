@@ -1,7 +1,7 @@
 import { RARE, type RarePrompt } from '../content/rare';
 import { RARE_HARD } from '../content/rare2';
 import { pick, shuffle } from '../rng';
-import { earliest, freshPick, graceMs, locksAt, majority, roundReady, teamOf } from './common';
+import { QUESTION_MS, earliest, freshPick, graceMs, majority, roundDue, roundLocksAt, teamOf } from './common';
 import { matchAnswer } from './match';
 import type { MiniGameModule, ModuleEvent, ViewerInfo } from './types';
 
@@ -24,6 +24,8 @@ export interface RareTeam {
   idx: number;
   answers: Record<string, Entry>;
   majorityAt: string | null;
+  /** When the current round opened (one-evening question clock). */
+  openedAt?: string | null;
   results: Array<{
     pid: string;
     points: number;
@@ -35,6 +37,7 @@ export interface RareTeam {
 
 export interface RareState {
   grace: number;
+  questionMs?: number;
   teams: Record<string, RareTeam>;
 }
 
@@ -65,6 +68,7 @@ function resolveRound(t: RareTeam, now: Date) {
   t.idx += 1;
   t.answers = {};
   t.majorityAt = null;
+  t.openedAt = now.toISOString();
   if (done(t)) t.finishedAt = now.toISOString();
 }
 
@@ -86,9 +90,9 @@ export const rareFinds: MiniGameModule<RareState> = {
   setup(ctx) {
     const n = ctx.oneDay ? 4 : 5;
     const prompts = freshPick(RARE_HARD, n, ctx.usedContent, (xs) => shuffle(xs, ctx.rng));
-    const state: RareState = { grace: graceMs(ctx.oneDay), teams: {} };
+    const state: RareState = { questionMs: ctx.oneDay ? QUESTION_MS : undefined, grace: graceMs(ctx.oneDay), teams: {} };
     for (const team of ctx.teams) {
-      state.teams[team.id] = { memberIds: [...team.memberIds], promptIds: prompts.map((p) => p.id), idx: 0, answers: {}, majorityAt: null, results: [] };
+      state.teams[team.id] = { memberIds: [...team.memberIds], promptIds: prompts.map((p) => p.id), idx: 0, answers: {}, majorityAt: null, openedAt: ctx.now.toISOString(), results: [] };
     }
     return state;
   },
@@ -123,7 +127,7 @@ export const rareFinds: MiniGameModule<RareState> = {
             prompt: prompt.prompt,
             myAnswer: t.answers[viewer.playerId]?.raw ?? null,
             answeredIds: t.memberIds.filter((id) => id in t.answers),
-            locksAt: locksAt(t.majorityAt, state.grace),
+            locksAt: roundLocksAt(t, state),
           }
         : null,
       history,
@@ -133,21 +137,21 @@ export const rareFinds: MiniGameModule<RareState> = {
 
   handleAction(state, viewer, action, ctx) {
     const a = action as { type?: unknown; text?: unknown };
-    if (a?.type !== 'answer' || typeof a.text !== 'string') return { error: 'Unknown action' };
+    if (a?.type !== 'answer' || typeof a.text !== 'string') return { error: 'Unknown action.' };
     const raw = a.text.trim().slice(0, 60);
-    if (!raw) return { error: 'Type an answer' };
+    if (!raw) return { error: 'Type an answer.' };
     const team = teamOf(ctx.teams, viewer.playerId);
-    if (!team) return { error: 'You are not on a team' };
+    if (!team) return { error: 'You are not on a team.' };
     const cur = state.teams[team.id];
-    if (!cur || done(cur)) return { error: 'Your team has finished' };
+    if (!cur || done(cur)) return { error: 'Your team has finished.' };
     const prompt = BY_ID.get(cur.promptIds[cur.idx] ?? '');
-    if (!prompt) return { error: 'No prompt' };
+    if (!prompt) return { error: 'No prompt.' };
     const next = structuredClone(state);
     const t = next.teams[team.id]!;
     t.answers[viewer.playerId] = { raw, match: matchAnswer(raw, prompt.answers) };
     if (!t.majorityAt && Object.keys(t.answers).length >= majority(t.memberIds.length)) t.majorityAt = ctx.now.toISOString();
     const events: ModuleEvent[] = [teamEvent(team.id, team.memberIds, { answered: Object.keys(t.answers).length })];
-    if (roundReady(Object.keys(t.answers).length, t.memberIds.length, t.majorityAt, state.grace, ctx.now)) {
+    if (roundDue(Object.keys(t.answers).length, t, state, ctx.now)) {
       resolveRound(t, ctx.now);
       events.push(teamEvent(team.id, team.memberIds, { round: t.idx }));
       if (done(t)) events.push({ type: 'MINIGAME_UPDATED', audience: { kind: 'public' }, payload: { teamId: team.id, finished: true } });
@@ -159,7 +163,7 @@ export const rareFinds: MiniGameModule<RareState> = {
     let next: RareState | null = null;
     const events: ModuleEvent[] = [];
     for (const [id, t0] of Object.entries(state.teams)) {
-      if (done(t0) || !roundReady(Object.keys(t0.answers).length, t0.memberIds.length, t0.majorityAt, state.grace, ctx.now)) continue;
+      if (done(t0) || !roundDue(Object.keys(t0.answers).length, t0, state, ctx.now)) continue;
       next ??= structuredClone(state);
       const t = next.teams[id]!;
       resolveRound(t, ctx.now);
@@ -170,11 +174,16 @@ export const rareFinds: MiniGameModule<RareState> = {
   },
 
   nextWake(state) {
-    return earliest(Object.values(state.teams).map((t) => (done(t) ? null : locksAt(t.majorityAt, state.grace))));
+    return earliest(Object.values(state.teams).map((t) => (done(t) ? null : roundLocksAt(t, state))));
   },
 
   contentIds(state) {
     return [...new Set(Object.values(state.teams).flatMap((t) => t.promptIds))];
+  },
+
+  maxMs(state) {
+    const t = Object.values(state.teams)[0];
+    return state.questionMs && t ? t.promptIds.length * state.questionMs : null;
   },
 
   isDone(state) {

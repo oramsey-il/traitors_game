@@ -64,7 +64,7 @@ export function Lobby({ s, g }: { s: ViewerState; g: GameHook }) {
       ) : null}
 
       <Card>
-        <Title sub={`${approved.length} in · ${lobby.viability.traitors} traitor${lobby.viability.traitors === 1 ? '' : 's'} planned`}>Players</Title>
+        <Title sub={`${approved.length} in`}>Players</Title>
         <ul className="grid grid-cols-2 gap-2">
           {[...approved, ...(isHost ? [] : pending)].map((p) => (
             <li key={p.id} className="flex items-center gap-2 rounded-lg bg-black/20 p-2">
@@ -193,7 +193,7 @@ function Settings({ s, g }: { s: ViewerState; g: GameHook }) {
           </select>
         </label>
         <label>
-          Traitors
+          Traitors <span className="text-xs text-muted">(Auto keeps the number secret, even from you)</span>
           <select className="input mt-1" value={String(draft.traitors.count)} onChange={(e) => set(['traitors', 'count'], e.target.value === 'auto' ? 'auto' : Number(e.target.value))}>
             <option value="auto">Auto</option>
             {[1, 2, 3, 4, 5, 6].map((n) => (
@@ -241,7 +241,7 @@ function Settings({ s, g }: { s: ViewerState; g: GameHook }) {
           </select>
         </label>
         <label>
-          If all traitors are out
+          If every traitor is out before the endgame
           <select className="input mt-1" value={draft.endgame.onAllTraitorsEliminated} onChange={(e) => set(['endgame', 'onAllTraitorsEliminated'], e.target.value)}>
             <option value="end">End the game</option>
             <option value="continue_games_only">Keep playing missions</option>
@@ -303,11 +303,11 @@ function Settings({ s, g }: { s: ViewerState; g: GameHook }) {
         </label>
         <label className="mt-2 flex items-center gap-2">
           <input type="checkbox" checked={draft.advantages?.secretMissions !== false} onChange={(e) => set(['advantages', 'secretMissions'], e.target.checked)} /> Secret
-          missions (1–2 each) that earn clues
+          missions (1 or 2 each) that earn clues
         </label>
         <label className="mt-2 flex items-center gap-2">
           <input type="checkbox" checked={draft.advantages?.shortlist !== false} onChange={(e) => set(['advantages', 'shortlist'], e.target.checked)} /> Murder shortlist: the 3rd
-          mission’s winners name three players who are up for murder that night
+          mission’s winners name three players, and after that night’s round table the traitors must murder one of them
         </label>
         <label className="mt-2 flex items-center gap-2">
           <input type="checkbox" checked={draft.briefings !== false} onChange={(e) => set(['briefings'], e.target.checked)} /> Launch pages: everyone reads the briefing and taps

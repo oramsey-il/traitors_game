@@ -60,7 +60,11 @@ function LockTimer({ at, g }: { at: string | null; g: GameHook }) {
   const now = useNow(g.serverOffset);
   if (!at || !now) return null;
   const ms = new Date(at).getTime() - now;
-  return <p className="text-center text-xs text-muted">{ms > 0 ? `Locks in ${formatRemaining(ms)} unless everyone answers first` : 'Locking…'}</p>;
+  return (
+    <p className={`text-center text-sm tabular-nums ${ms > 0 && ms < 30_000 ? 'text-gold' : 'text-muted'}`}>
+      {ms > 0 ? `⏱️ ${formatRemaining(ms)} left on this question, unless everyone answers first` : 'Locking…'}
+    </p>
+  );
 }
 
 function Watching() {
@@ -171,7 +175,7 @@ function QuizMission(props: Props) {
             })}
           </div>
           <p className="mt-2 text-center text-xs text-muted">
-            {cur.answered}/{cur.teamSize} of your team answered.{' '}
+            {cur.answered}/{cur.teamSize} of your team have answered.{' '}
             {cur.myAnswer === null ? 'Every right answer scores for your team. Confer in team chat before you lock in.' : 'Locked in. Waiting for your team.'}
           </p>
           <LockTimer at={cur.locksAt} g={g} />
@@ -533,7 +537,7 @@ function YearGuessMission(props: Props) {
             </p>
           )}
           <p className="mt-2 text-center text-xs text-muted">
-            {cur.answered}/{cur.teamSize} guessed. Every guess scores for your team: spot on 10 · within 2 years 7 · 5 years 5 · 10 years 3 · 25 years 1. Confer in team chat first.
+            {cur.answered}/{cur.teamSize} of your team have guessed. Every guess scores for your team: spot on 10 · within 2 years 7 · 5 years 5 · 10 years 3 · 25 years 1. Confer in team chat first.
           </p>
           <LockTimer at={cur.locksAt} g={g} />
         </div>

@@ -186,7 +186,7 @@ export function checkViability(plan: PlanStep[], n: number, traitors: number): V
   if (aliveAtFinalRoundStart < traitors + 3)
     warnings.push({
       code: 'few_survivors',
-      message: `Only ${aliveAtFinalRoundStart} players would be left for the final round (want at least ${traitors + 3}).`,
+      message: `Only ${aliveAtFinalRoundStart} players would be left for the final round, which is too few for a tense ending. Add players or shorten the plan.`,
       blocking: aliveAtFinalRoundStart < traitors + 2,
     });
   if (nights === 0) warnings.push({ code: 'no_nights', message: 'No nights: the traitors are powerless. Consider "night on day 1".', blocking: false });

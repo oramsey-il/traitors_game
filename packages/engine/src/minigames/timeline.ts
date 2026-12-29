@@ -1,6 +1,6 @@
 import { DATED, type DatedEvent } from '../content/dated';
 import { type Rng, shuffle } from '../rng';
-import { earliest, graceMs, locksAt, majority, percent, permuteOthers, roundReady, teamOf } from './common';
+import { QUESTION_MS, earliest, graceMs, majority, percent, permuteOthers, roundDue, roundLocksAt, teamOf } from './common';
 import type { MiniGameModule, ModuleEvent, ViewerInfo } from './types';
 
 /**
@@ -26,6 +26,8 @@ export interface TimelineTeam {
   orders: Record<string, string[]>;
   firstBy: string[];
   majorityAt: string | null;
+  /** When the current round opened (one-evening question clock). */
+  openedAt?: string | null;
   /** byMember: each member's own right placements. teamOrder: older saves (averaged order). */
   results: Array<{ teamOrder: string[] | null; correctPlaces: number; byMember?: Record<string, number> }>;
   /** Saboteur id -> [round, event id] whose year they are shown. */
@@ -35,6 +37,7 @@ export interface TimelineTeam {
 
 export interface TimelineState {
   grace: number;
+  questionMs?: number;
   teams: Record<string, TimelineTeam>;
 }
 
@@ -79,6 +82,7 @@ function resolveRound(t: TimelineTeam, now: Date) {
   t.orders = {};
   t.firstBy = [];
   t.majorityAt = null;
+  t.openedAt = now.toISOString();
   if (done(t)) t.finishedAt = now.toISOString();
 }
 
@@ -116,7 +120,7 @@ export const timeline: MiniGameModule<TimelineState> = {
       rounds.push(shuffle(evs.map((e) => e.id), ctx.rng));
     }
     const saboteurs = new Set(ctx.participants.filter((p) => p.canSabotage).map((p) => p.playerId));
-    const state: TimelineState = { grace: ctx.oneDay ? TIMELINE_GRACE_ONE_DAY : graceMs(false), teams: {} };
+    const state: TimelineState = { questionMs: ctx.oneDay ? QUESTION_MS : undefined, grace: ctx.oneDay ? TIMELINE_GRACE_ONE_DAY : graceMs(false), teams: {} };
     for (const team of ctx.teams) {
       const insights: Record<string, [number, string]> = {};
       for (const id of team.memberIds) {
@@ -131,6 +135,7 @@ export const timeline: MiniGameModule<TimelineState> = {
         orders: {},
         firstBy: [],
         majorityAt: null,
+          openedAt: ctx.now.toISOString(),
         results: [],
         insights,
         finishedAt: null,
@@ -176,7 +181,7 @@ export const timeline: MiniGameModule<TimelineState> = {
             myOrder: t.orders[viewer.playerId] ?? null,
             answered: Object.keys(t.orders).length,
             teamSize: t.memberIds.length,
-            locksAt: locksAt(t.majorityAt, state.grace),
+            locksAt: roundLocksAt(t, state),
             insight: viewer.canSabotage && ins && ins[0] === t.idx ? { ...card(ins[1]), year: yearText(BY_ID.get(ins[1])!.year) } : null,
           }
         : null,
@@ -187,23 +192,23 @@ export const timeline: MiniGameModule<TimelineState> = {
 
   handleAction(state, viewer, action, ctx) {
     const a = action as { type?: unknown; order?: unknown };
-    if (a?.type !== 'order' || !Array.isArray(a.order)) return { error: 'Unknown action' };
+    if (a?.type !== 'order' || !Array.isArray(a.order)) return { error: 'Unknown action.' };
     const team = teamOf(ctx.teams, viewer.playerId);
-    if (!team) return { error: 'You are not on a team' };
+    if (!team) return { error: 'You are not on a team.' };
     const cur = state.teams[team.id];
-    if (!cur || done(cur)) return { error: 'Your team has finished' };
+    if (!cur || done(cur)) return { error: 'Your team has finished.' };
     const ids = cur.rounds[cur.idx]!;
     const order = a.order as unknown[];
     if (order.length !== ids.length || new Set(order).size !== ids.length || !order.every((x) => typeof x === 'string' && ids.includes(x)))
-      return { error: 'Put all five events in order' };
-    if (viewer.playerId in cur.orders) return { error: 'You have already submitted your order' };
+      return { error: 'Put all five events in order.' };
+    if (viewer.playerId in cur.orders) return { error: 'You have already submitted your order.' };
     const next = structuredClone(state);
     const t = next.teams[team.id]!;
     t.orders[viewer.playerId] = order as string[];
     t.firstBy.push(viewer.playerId);
     if (!t.majorityAt && Object.keys(t.orders).length >= majority(t.memberIds.length)) t.majorityAt = ctx.now.toISOString();
     const events: ModuleEvent[] = [teamEvent(team.id, team.memberIds, { answered: Object.keys(t.orders).length })];
-    if (roundReady(Object.keys(t.orders).length, t.memberIds.length, t.majorityAt, state.grace, ctx.now)) {
+    if (roundDue(Object.keys(t.orders).length, t, state, ctx.now)) {
       resolveRound(t, ctx.now);
       events.push(teamEvent(team.id, team.memberIds, { round: t.idx }));
       if (done(t)) events.push({ type: 'MINIGAME_UPDATED', audience: { kind: 'public' }, payload: { teamId: team.id, finished: true } });
@@ -215,7 +220,7 @@ export const timeline: MiniGameModule<TimelineState> = {
     let next: TimelineState | null = null;
     const events: ModuleEvent[] = [];
     for (const [id, t0] of Object.entries(state.teams)) {
-      if (done(t0) || !roundReady(Object.keys(t0.orders).length, t0.memberIds.length, t0.majorityAt, state.grace, ctx.now)) continue;
+      if (done(t0) || !roundDue(Object.keys(t0.orders).length, t0, state, ctx.now)) continue;
       next ??= structuredClone(state);
       const t = next.teams[id]!;
       resolveRound(t, ctx.now);
@@ -226,11 +231,16 @@ export const timeline: MiniGameModule<TimelineState> = {
   },
 
   nextWake(state) {
-    return earliest(Object.values(state.teams).map((t) => (done(t) ? null : locksAt(t.majorityAt, state.grace))));
+    return earliest(Object.values(state.teams).map((t) => (done(t) ? null : roundLocksAt(t, state))));
   },
 
   contentIds(state) {
     return [...new Set(Object.values(state.teams).flatMap((t) => t.rounds.flat()))];
+  },
+
+  maxMs(state) {
+    const t = Object.values(state.teams)[0];
+    return state.questionMs && t ? t.rounds.length * state.questionMs : null;
   },
 
   isDone(state) {

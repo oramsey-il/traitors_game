@@ -75,12 +75,12 @@ export const challenge: MiniGameModule<ChallengeState> = {
       events.push({ type: 'MINIGAME_UPDATED', audience: { kind: 'public' }, payload: { timerEndsAt: next.timerEndsAt } });
       events.push({ type: 'SYNC_BUZZ', audience: { kind: 'public' }, payload: { at: ctx.now.toISOString(), reason: 'challenge', card: 'Go!' } });
     } else if (a?.type === 'result' && typeof a.teamId === 'string' && (typeof a.won === 'boolean' || a.won === null)) {
-      if (!(a.teamId in next.results)) return { error: 'Unknown team' };
+      if (!(a.teamId in next.results)) return { error: 'Unknown team.' };
       next.results[a.teamId] = a.won;
       // Marking order is the tiebreak: mark the team that finished first first.
       next.markedAt = { ...(next.markedAt ?? {}), [a.teamId]: ctx.now.toISOString() };
       events.push({ type: 'MINIGAME_UPDATED', audience: { kind: 'public' }, payload: { teamId: a.teamId, won: a.won } });
-    } else return { error: 'Unknown action' };
+    } else return { error: 'Unknown action.' };
     return { state: next, events };
   },
 

@@ -8,6 +8,8 @@ A mobile-first web app for playing a *Traitors*-style social deduction game with
 
 **Update (29 Dec 2026, second round):** voting to continue at the endgame now goes straight to another round table and endgame vote, with no extra mission. Trivia, Atlas, History, Timeline and Year Guess are scored individually: every player's own right answers add to the team's score, shown as a percentage of everything the team could have scored, so teams of different sizes compare fairly. Timeline is longer. Small text boxes are now 16px so iPhones don't zoom in (and scroll sideways) when one is tapped, and the page can never be wider than the phone.
 
+**Update (29 Dec 2026, fourth round):** 4 minutes per question in one-evening games; in the endgame roles stay secret, nothing ends the game early, and two players left ends it; a slower, explained endgame vote with the choices turned over one by one; the murder shortlist says plainly that it applies after that evening's round table; the number of traitors is never shown; breakfast arrivals are slower; the last traitor's ultimatum is answered during the night, so breakfast reports a refusal correctly and the traitors are told the outcome. See "The endgame" and "Recruiting (last traitor)".
+
 ## Missions
 
 Each game draws its missions at random from the pool ticked in the lobby (never the same one twice in a row), and each mission draws fresh questions, avoiding any already used in that game. Upcoming missions stay hidden until they start.
@@ -72,18 +74,31 @@ New games, in both pacing modes, use these (switch off with "Theatre" in the lob
 - **Discussion before voting.** Once everyone is seated, every phone says "The time has come to discuss…". In a timed game voting opens after a third of the round table's time (at least 20 seconds); a multi-day schedule with its own voting time keeps that time. In a player-paced game everyone taps "I'm ready to begin voting".
 - **Locked-in votes.** You choose, then lock in; a locked vote can't change.
 - **Last words and the reveal.** The banished player's name goes up first, with a pause for their last words. They tap "Reveal who I am" and their role appears on every screen at once. Timed games reveal it by themselves after 30 seconds; the host can force it. The game can only end after the reveal.
-- **Breakfast.** In the morning the survivors "arrive" one by one on the table screen (about 1.2 seconds each) before the news. Whoever doesn't come down was murdered.
+- **Breakfast.** In the morning the survivors "arrive" one by one on the table screen and phones (a 5-second pause, then one every 2.8 seconds) before the news. Whoever doesn't come down was murdered.
 
 ## Recruiting (last traitor)
 
 The default recruitment rule is now **When one traitor is left (ultimatum)**:
 
 - If a banishment leaves exactly one traitor and a night still comes before the endgame vote, that night is a recruit night: there is no murder.
-- The last traitor picks a Faithful to recruit. If they don't pick, the game picks a living Faithful at random.
-- The chosen player gets an ultimatum: join the traitors or be murdered. Saying no, or letting the offer run out, means murder.
+- The last traitor picks a Faithful to recruit, and the letter goes out the moment they choose (they confirm first; it can't be taken back).
+- The chosen player gets the ultimatum during the night: join the traitors, or be murdered. They have 2 minutes in a one-evening game (30 minutes over several days). Saying no, or letting it run out, means murder. A shield doesn't help.
+- **The night doesn't end until they answer** (or the letter runs out), so the morning always tells the truth: a refusal is announced as that night's murder at breakfast. If the last traitor never chose, the game picks a living Faithful when the night ends, and the night waits for that answer too.
+- In the morning the traitors (including a new recruit) get a private card: accepted, or refused.
 - If two or more traitors remain, nobody is recruited. Nobody is recruited once the endgame has started, meaning no night is left before the endgame vote, or the players have already voted to continue.
 
 "Off" is still available in the lobby. Games saved with the older recruitment rules keep them.
+
+## The endgame
+
+The endgame begins when the first endgame vote opens (after the final round table).
+
+- **Roles stay secret.** From then on a banished player's role isn't revealed (no farewell reveal, a "?" on the table screen), and nothing ends the game early: not even banishing the last traitor. Every role is revealed at the finale.
+- **Down to two, it's over.** If only two players are left when an endgame vote would open, the game ends straight away and every role is revealed. Traitors win if one of the two is a traitor.
+- **Slower, with explanation.** Each endgame vote has three stages:
+  1. An explanation on the table screen and phones of what each choice means. Timed games open the vote after a minute; player-paced games when everyone taps "I'm ready to decide"; the host can open it early.
+  2. The vote: choose "End the game" or "Banish again", then lock it in.
+  3. The choices are turned over one at a time (no names, about 2.5 seconds each), then the verdict, with what happens next.
 
 ## The table screen
 
@@ -100,7 +115,7 @@ Switch them off in the lobby settings ("Launch pages"). Games started before thi
 
 ## The murder shortlist
 
-Once a game, the winning team of the 3rd mission gets no shield. Instead its living members agree three names in their team chat (which stays open for them until the names are settled) and each submits the same three. The names are announced to everyone. That night the traitors can only murder one of those three, and shields don't count. If none of the three is Faithful, the traitors can pick anyone.
+Once a game, the winning team of the 3rd mission gets no shield. Instead its living members agree three names in their team chat (which stays open for them until the names are settled) and each submits the same three. The names are announced to everyone. That night, after the round table, the traitors can only murder one of those three, and shields don't count. If one of them is banished at the round table, the traitors choose from the others; if none of the three is Faithful, the traitors can pick anyone. Every screen now calls it the "murder shortlist" and says it applies after that evening's round table.
 
 - In a short game with fewer than three missions before the final night (a 6-player evening has two), the last mission before the final night is the shortlist mission.
 - If no team reaches the mission's target, the highest-scoring team chooses anyway.
@@ -191,11 +206,11 @@ apps/web          Next.js 16: thin API routes, mobile UI
 - **Player-paced nights:** the murder resolves when everyone is ready for the day, not when the night clock runs out, so the gate's "ready" count can't give the victim away.
 - **Unvoted endgame:** an alive, active player who does not vote counts as not choosing END, so the game continues (bounded by `maxExtraLoops`).
 - **NYE preset day 4** times (game 19:00–20:00, round table 20:00–21:30, endgame by 23:00) are my guess. Change them in the lobby settings or the preset. In host-driven mode you press Advance anyway; deadlines are only a backstop.
-- **Traitor count** is shown publicly (in the lobby and the intro), as in the plan preview.
+- **Traitor count is secret.** It isn't shown in the intro, the rules, the lobby or the plan warnings. A host who picks a fixed number sees it in their own settings; with "Auto" (the default) nobody is told. Note that "Auto" always gives the same number for the same player count, so a regular group could work it out.
 - **Fast timers floor:** the lobby's "Fast timers" option (formerly "Rehearsal mode") and the host clock speed-up never shorten a night or vote below 1½ minutes, a mission below 3 minutes or a revote below 1 minute. At ×30 a night used to last 12 seconds, too short for traitors to pick. Leave fast timers off for real games, including the dress rehearsal.
 - **Bot traitors** copy a human traitor's murder pick, so one person can play traitor with bots.
 - **Host clock speed-up** rescales every running timer and divides later step durations; while sped up, a strict schedule behaves like timed steps. Everyone sees the ⏩ badge.
-- **Mission rounds** lock when everyone on the team has answered, or a majority has and a grace period passes (30 s in a 1-day game, 10 min over several days), so one absent player cannot stall a team.
+- **Question clock:** in one-evening games every question (or Timeline/Year Guess round, or Rare Finds prompt) stays open for 4 minutes, or until everyone on the team has answered. The mission clock stretches to fit every question's full time. Multi-day games keep the old rule: a round locks 10 minutes after a majority has answered, so one absent player can't stall a team. The Vault and the in-person challenge have no per-question clock.
 - **No coins or pot.** Missions keep points only to pick the winning team; the prize for winning is a shield, and the game ends with a winning side rather than a payout. Coin Pool was replaced by History Relay. Games saved earlier that still name Coin Pool fall back to The Vault.
 - **Push texts are identical for every role** ("Night falls.", "Someone mentioned you in chat."). Recruit offers do not push; the morning push covers them. Sounds and haptics fire only for public events, so a traitor's phone never makes a noise anyone else's doesn't.
 - **Notes** stay on the phone (local storage), not synced to the server.
