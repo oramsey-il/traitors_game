@@ -60,6 +60,9 @@ await page.mouse.up();
 await advance();
 // The first mission deals secret missions with a full-screen buzz card.
 await page.getByRole('button', { name: 'Dismiss' }).click({ timeout: 10_000 }).catch(() => {});
+await shot('mission-briefing');
+await advance(); // the host starts the mission from its launch page
+await page.getByRole('button', { name: 'Dismiss' }).click({ timeout: 3000 }).catch(() => {});
 await shot('mission');
 await page.getByRole('button', { name: 'Host controls' }).click();
 await shot('host-panel');
@@ -72,7 +75,10 @@ await page.getByRole('button', { name: /Players/ }).click();
 await shot('players');
 await page.getByRole('button', { name: /Game/ }).click();
 
-// Roundtable: let bots vote, then close + reveal
+// Roundtable: launch page first, then let bots vote, then close + reveal
+await advance();
+await page.getByRole('button', { name: 'Dismiss' }).click({ timeout: 3000 }).catch(() => {});
+await shot('roundtable-briefing');
 await advance();
 await page.waitForTimeout(6000);
 await shot('roundtable-voting');
@@ -111,7 +117,7 @@ if (await letter.count()) await letter.click();
 await shot('morning-open');
 
 // Fast-forward to the end
-for (let i = 0; i < 80; i++) {
+for (let i = 0; i < 200; i++) {
   const s = await (await page.request.get(`${base}/api/games/${code}/state`)).json();
   if (s.game.status === 'finished') break;
   if (s.step?.kind === 'ENDGAME_DECISION' && i % 3 === 0) await shot('endgame');

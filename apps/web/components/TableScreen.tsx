@@ -172,6 +172,28 @@ function Stage({ s, byId, now }: { s: ViewerState; byId: (id: string | null) => 
       );
     }
     case 'MINIGAME': {
+      if (st.phase === 'briefing' || !st.view) {
+        return (
+          <div className="text-center">
+            <p className="text-3xl uppercase tracking-[0.3em] text-gold">Mission {st.ordinal}</p>
+            <p className="mt-2 font-display text-7xl">{st.name}</p>
+            <p className="mx-auto mt-6 max-w-5xl text-2xl leading-snug text-muted">{st.description}</p>
+            <div className="mt-8 flex flex-wrap justify-center gap-6 text-2xl">
+              {st.teams.map((t) => (
+                <div key={t.id} className="rounded-2xl bg-panel px-5 py-3">
+                  <p className="font-display text-3xl">{t.name}</p>
+                  <p className="text-muted">{t.memberIds.map((id) => byId(id)?.name).filter(Boolean).join(', ')}</p>
+                </div>
+              ))}
+            </div>
+            {st.briefing ? (
+              <p className="mt-8 text-3xl">
+                {st.briefing.readyIds.length}/{st.briefing.requiredIds.length} ready
+              </p>
+            ) : null}
+          </div>
+        );
+      }
       if (st.module === 'challenge') {
         const v = st.view as { title: string; instructions: string; seconds: number; timerEndsAt: string | null; results: Array<{ teamId: string; won: boolean | null }> };
         const left = v.timerEndsAt && now ? new Date(v.timerEndsAt).getTime() - now : null;
@@ -249,6 +271,20 @@ function teamProgress(sm: Record<string, unknown> | undefined): string {
 
 function Roundtable({ rt, byId }: { rt: RoundtableView; byId: (id: string | null) => PublicPlayer | undefined }) {
   const round = rt.rounds[rt.rounds.length - 1]!;
+  if (rt.phase === 'briefing') {
+    return (
+      <div className="text-center">
+        <p className="text-3xl uppercase tracking-[0.4em] text-gold">🕯️ Round table {rt.ordinal} 🕯️</p>
+        <p className="mt-4 font-display text-7xl">{rt.isFinal || rt.endgameNext ? 'The final round table' : 'Take your seats'}</p>
+        <p className="mt-6 text-3xl text-muted">The traitors are among you.</p>
+        {rt.briefing ? (
+          <p className="mt-8 text-3xl">
+            {rt.briefing.readyIds.length}/{rt.briefing.requiredIds.length} seated
+          </p>
+        ) : null}
+      </div>
+    );
+  }
   if (rt.phase === 'debate' || rt.phase === 'voting' || rt.phase === 'awaiting_reveal') {
     return (
       <div className="text-center">

@@ -19,6 +19,10 @@ export function MissionBody(props: Props) {
       return <QuizMission {...props} />;
     case 'rare_finds':
       return <RareMission {...props} />;
+    case 'timeline':
+      return <TimelineMission {...props} />;
+    case 'year_guess':
+      return <YearGuessMission {...props} />;
     case 'challenge':
       return <ChallengeMission {...props} />;
     default:
@@ -84,33 +88,31 @@ function teamName(step: MiniGameStepView, id: string) {
 // ---------------------------------------------------------------------------
 
 interface QuizView {
-  variant: 'trivia' | 'atlas';
+  variant: 'trivia' | 'atlas' | 'history';
   teamId: string | null;
-  current: { index: number; total: number; question: string; options: string[]; myAnswer: number | null; picks: number[]; locksAt: string | null } | null;
+  current: {
+    index: number;
+    total: number;
+    question: string;
+    options: string[];
+    myAnswer: number | null;
+    answered: number;
+    teamSize: number;
+    locksAt: string | null;
+    insight: string | null;
+  } | null;
   history: Array<{ question: string; teamAnswer: string | null; answer: string; correct: boolean }>;
-  canJam: boolean | null;
   summary: Array<{ teamId: string; answered: number; total: number; correct: number; done: boolean }>;
 }
 const LETTERS = ['A', 'B', 'C', 'D'];
+const QUIZ_LABEL = { trivia: 'Trivia', atlas: 'Atlas', history: 'History' } as const;
 
 function QuizMission(props: Props) {
   const { step, g } = props;
   const v = step.view as QuizView;
   const { busy, act } = useAct(g);
-  const [jamMode, setJamMode] = useState(false);
   if (!v.teamId) return <Watching />;
   const cur = v.current;
-
-  async function choose(i: number) {
-    if (jamMode) {
-      if (await act({ type: 'jam', option: i })) {
-        setJamMode(false);
-        toast('Planted. Your team sees it as a teammate’s pick.');
-      }
-      return;
-    }
-    await act({ type: 'answer', option: i });
-  }
 
   return (
     <div className="flex flex-col gap-3">
@@ -118,39 +120,34 @@ function QuizMission(props: Props) {
       {cur ? (
         <div className="rounded-xl border border-gold/40 bg-gold/5 p-3">
           <p className="text-xs uppercase tracking-widest text-gold">
-            {v.variant === 'atlas' ? 'Atlas' : 'Trivia'} · Question {cur.index + 1} of {cur.total}
+            {QUIZ_LABEL[v.variant] ?? 'Quiz'} · Question {cur.index + 1} of {cur.total}
           </p>
           <p className="mt-2 font-display text-xl leading-snug">{cur.question}</p>
+          {cur.insight ? (
+            <p className="mt-2 rounded-lg bg-traitor/15 p-2 text-sm text-traitor">
+              Only you know: the answer is <b>{cur.insight}</b>. Lead your team where you like.
+            </p>
+          ) : null}
           <div className="mt-3 grid gap-2">
             {cur.options.map((o, i) => {
-              const picks = cur.picks.filter((p) => p === i).length;
               const mine = cur.myAnswer === i;
               return (
                 <button
                   key={i}
-                  disabled={busy || (!jamMode && cur.myAnswer !== null)}
-                  onClick={() => choose(i)}
-                  className={`flex items-center justify-between rounded-xl border px-3 py-3 text-left transition ${
-                    mine ? 'border-gold bg-gold/20' : jamMode ? 'border-traitor/60 bg-traitor/10' : 'border-white/10 bg-black/25 active:bg-white/10'
-                  }`}
+                  disabled={busy || cur.myAnswer !== null}
+                  onClick={() => act({ type: 'answer', option: i })}
+                  className={`flex items-center rounded-xl border px-3 py-3 text-left transition ${mine ? 'border-gold bg-gold/20' : 'border-white/10 bg-black/25 active:bg-white/10'}`}
                 >
-                  <span>
-                    <span className="mr-2 font-mono text-gold">{LETTERS[i]}</span>
-                    {o}
-                  </span>
-                  {picks ? <span className="text-xs text-muted">{'●'.repeat(picks)}</span> : null}
+                  <span className="mr-2 font-mono text-gold">{LETTERS[i]}</span>
+                  {o}
                 </button>
               );
             })}
           </div>
           <p className="mt-2 text-center text-xs text-muted">
-            {cur.myAnswer === null ? 'Dots show what teammates have picked.' : 'Locked in. Waiting for your team.'}
+            {cur.answered}/{cur.teamSize} of your team answered.{' '}
+            {cur.myAnswer === null ? 'Nobody can see what anyone picked: agree in team chat.' : 'Locked in. Waiting for your team.'}
           </p>
-          {v.canJam ? (
-            <button className={`btn mt-2 w-full py-2 text-sm ${jamMode ? 'btn-gold' : 'btn-ghost'}`} onClick={() => setJamMode((x) => !x)}>
-              {jamMode ? 'Cancel' : 'Plant a fake pick (once)'}
-            </button>
-          ) : null}
           <LockTimer at={cur.locksAt} g={g} />
         </div>
       ) : (
@@ -347,6 +344,204 @@ function ChallengeMission(props: Props) {
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Timeline
+// ---------------------------------------------------------------------------
+
+interface TimelineView {
+  teamId: string | null;
+  perRound: number;
+  current: {
+    index: number;
+    total: number;
+    events: Array<{ id: string; text: string }>;
+    myOrder: string[] | null;
+    answered: number;
+    teamSize: number;
+    locksAt: string | null;
+    insight: { id: string; text: string; year: string } | null;
+  } | null;
+  history: Array<{ truth: Array<{ id: string; text: string; year: string }>; teamOrder: string[] | null; correctPlaces: number }>;
+  summary: Array<{ teamId: string; answered: number; total: number; correct: number; done: boolean }>;
+}
+
+function TimelineMission(props: Props) {
+  const { step, g } = props;
+  const v = step.view as TimelineView;
+  const { busy, act } = useAct(g);
+  // The half-built order belongs to one round; a new round starts empty.
+  const [draft, setDraft] = useState<{ round: number; ids: string[] }>({ round: -1, ids: [] });
+  if (!v.teamId) return <Watching />;
+  const cur = v.current;
+  const seq = cur && draft.round === cur.index ? draft.ids : [];
+  const order = cur?.myOrder ?? seq;
+  const locked = !!cur?.myOrder;
+  const tap = (id: string) => {
+    if (locked || !cur) return;
+    setDraft({ round: cur.index, ids: seq.includes(id) ? seq.filter((x) => x !== id) : [...seq, id] });
+  };
+  return (
+    <div className="flex flex-col gap-3">
+      <TeamHeader {...props} />
+      {cur ? (
+        <div className="rounded-xl border border-gold/40 bg-gold/5 p-3">
+          <p className="text-xs uppercase tracking-widest text-gold">
+            Timeline · Round {cur.index + 1} of {cur.total}
+          </p>
+          <p className="mt-1 text-sm text-muted">{locked ? 'Your order is in.' : 'Tap the events from earliest to latest. Tap again to undo.'}</p>
+          {cur.insight ? (
+            <p className="mt-2 rounded-lg bg-traitor/15 p-2 text-sm text-traitor">
+              Only you know: <b>{cur.insight.text}</b> happened in <b>{cur.insight.year}</b>. Use it as you like.
+            </p>
+          ) : null}
+          <div className="mt-3 grid gap-2">
+            {cur.events.map((e) => {
+              const n = order.indexOf(e.id);
+              return (
+                <button
+                  key={e.id}
+                  disabled={busy || locked}
+                  onClick={() => tap(e.id)}
+                  className={`flex items-center gap-3 rounded-xl border px-3 py-3 text-left transition ${n >= 0 ? 'border-gold bg-gold/15' : 'border-white/10 bg-black/25 active:bg-white/10'}`}
+                >
+                  <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full font-mono ${n >= 0 ? 'bg-gold text-black' : 'bg-black/40 text-muted'}`}>{n >= 0 ? n + 1 : '·'}</span>
+                  <span>{e.text}</span>
+                </button>
+              );
+            })}
+          </div>
+          {!locked ? (
+            <button className="btn btn-gold mt-3 w-full" disabled={busy || seq.length !== cur.events.length} onClick={() => act({ type: 'order', order: seq })}>
+              {seq.length === cur.events.length ? 'Lock in this order' : `Order all ${cur.events.length} (${seq.length} so far)`}
+            </button>
+          ) : null}
+          <p className="mt-2 text-center text-xs text-muted">
+            {cur.answered}/{cur.teamSize} of your team have locked in. Nobody can see anyone else’s order: agree it in team chat.
+          </p>
+          <LockTimer at={cur.locksAt} g={g} />
+        </div>
+      ) : (
+        <p className="rounded-xl bg-black/25 p-4 text-center font-display text-xl">
+          Your team is done: {v.history.reduce((n, h) => n + h.correctPlaces, 0)}/{v.history.length * v.perRound} in the right place
+        </p>
+      )}
+      {[...v.history].reverse().map((h, i) => (
+        <div key={i} className="rounded-lg bg-black/20 px-3 py-2 text-sm">
+          <p className="mb-1 text-muted">
+            Round {v.history.length - i}: {h.correctPlaces}/{v.perRound} in the right place
+          </p>
+          <ol className="flex flex-col gap-0.5">
+            {h.truth.map((e, k) => (
+              <li key={e.id}>
+                <span className="font-mono text-gold">{e.year}</span> {e.text}
+                {h.teamOrder ? <span className={h.teamOrder[k] === e.text ? ' text-emerald-400' : ' text-muted'}>{h.teamOrder[k] === e.text ? ' ✓' : ''}</span> : null}
+              </li>
+            ))}
+          </ol>
+        </div>
+      ))}
+      <div className="flex flex-wrap gap-2 text-xs text-muted">
+        {v.summary.map((t) => (
+          <span key={t.teamId} className="rounded-full bg-black/30 px-2 py-1">
+            {teamName(step, t.teamId)}: {t.correct * 2} pts{t.done ? ' ✓' : ''}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Year Guess
+// ---------------------------------------------------------------------------
+
+interface YearView {
+  teamId: string | null;
+  bands: Array<[number, number]>;
+  current: { index: number; total: number; text: string; myGuess: number | null; answered: number; teamSize: number; locksAt: string | null; insight: string | null } | null;
+  history: Array<{ text: string; year: string; teamGuess: string | null; points: number }>;
+  summary: Array<{ teamId: string; answered: number; total: number; correct: number; done: boolean }>;
+}
+
+const showYear = (y: number) => (y < 0 ? `${-y} BC` : String(y));
+
+function YearGuessMission(props: Props) {
+  const { step, g } = props;
+  const v = step.view as YearView;
+  const { busy, act } = useAct(g);
+  const [text, setText] = useState('');
+  const [bc, setBc] = useState(false);
+  if (!v.teamId) return <Watching />;
+  const cur = v.current;
+  const n = Number.parseInt(text, 10);
+  const year = Number.isFinite(n) ? (bc ? -n : n) : null;
+  return (
+    <div className="flex flex-col gap-3">
+      <TeamHeader {...props} />
+      {cur ? (
+        <div className="rounded-xl border border-gold/40 bg-gold/5 p-3">
+          <p className="text-xs uppercase tracking-widest text-gold">
+            Year Guess · Round {cur.index + 1} of {cur.total}
+          </p>
+          <p className="mt-2 font-display text-xl leading-snug">{cur.text}</p>
+          {cur.insight ? (
+            <p className="mt-2 rounded-lg bg-traitor/15 p-2 text-sm text-traitor">
+              Only you know: it was <b>{cur.insight}</b>. Lead your team where you like.
+            </p>
+          ) : null}
+          {cur.myGuess === null ? (
+            <form
+              className="mt-3 flex gap-2"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (year === null) return;
+                if (await act({ type: 'guess', year })) setText('');
+              }}
+            >
+              <input className="input flex-1 text-center font-mono text-2xl" inputMode="numeric" placeholder="Year" value={text} maxLength={4} onChange={(e) => setText(e.target.value.replace(/[^0-9]/g, ''))} />
+              <button type="button" className={`btn ${bc ? 'btn-gold' : 'btn-ghost'}`} onClick={() => setBc((x) => !x)} aria-pressed={bc}>
+                BC
+              </button>
+              <button className="btn btn-gold" disabled={busy || year === null}>
+                Guess
+              </button>
+            </form>
+          ) : (
+            <p className="mt-3 text-center">
+              Your guess: <b className="font-mono">{showYear(cur.myGuess)}</b>
+            </p>
+          )}
+          <p className="mt-2 text-center text-xs text-muted">
+            {cur.answered}/{cur.teamSize} guessed. Your team’s answer is the middle guess. Spot on 10 · within 2 years 7 · 5 years 5 · 10 years 3 · 25 years 1.
+          </p>
+          <LockTimer at={cur.locksAt} g={g} />
+        </div>
+      ) : (
+        <p className="rounded-xl bg-black/25 p-4 text-center font-display text-xl">Your team is done: {v.history.reduce((a, h) => a + h.points, 0)} points</p>
+      )}
+      {v.history.length ? (
+        <ul className="flex flex-col gap-1 text-sm">
+          {[...v.history].reverse().map((h, i) => (
+            <li key={i} className="rounded-lg bg-black/20 px-3 py-2">
+              <p className="text-muted">{h.text}</p>
+              <p>
+                <span className="font-mono text-gold">{h.year}</span> · your team said {h.teamGuess ?? 'nothing'} · <b>{h.points}</b> pts
+              </p>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <div className="flex flex-wrap gap-2 text-xs text-muted">
+        {v.summary.map((t) => (
+          <span key={t.teamId} className="rounded-full bg-black/30 px-2 py-1">
+            {teamName(step, t.teamId)}: {t.correct} pts{t.done ? ' ✓' : ''}
+          </span>
+        ))}
+      </div>
     </div>
   );
 }

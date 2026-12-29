@@ -8,6 +8,9 @@ import { RoleCard } from './RoleCard';
 import { RulesText } from './Rules';
 import { Avatar, Card, PlayerPicker, RoleBadge, Title, toast } from './ui';
 import { MissionBody } from './Missions';
+import { MissionBriefing, RoundtableBriefing } from './Briefings';
+import { ShortlistCard } from './Shortlist';
+import type { MiniGameStepView } from '@traitors/shared';
 
 export function StepCard({ s, g, openChannel, openDiary }: { s: ViewerState; g: GameHook; openChannel: (id: string) => void; openDiary: () => void }) {
   const step = s.step;
@@ -16,6 +19,7 @@ export function StepCard({ s, g, openChannel, openDiary }: { s: ViewerState; g: 
     <div className="flex flex-col gap-4">
       {s.me?.pendingOffer ? <OfferCard s={s} g={g} /> : null}
       {s.me?.isGhost && s.game.status !== 'finished' ? <GhostBanner s={s} /> : null}
+      {s.game.status === 'running' ? <ShortlistCard s={s} g={g} openChannel={openChannel} /> : null}
       {(() => {
         switch (step.kind) {
           case 'INTRO':
@@ -45,26 +49,20 @@ export function StepCard({ s, g, openChannel, openDiary }: { s: ViewerState; g: 
                 <AckButton s={s} g={g} label="I’ve seen my role" kind="ROLE_REVEAL" />
               </Card>
             );
-          case 'MINIGAME':
+          case 'MINIGAME': {
+            const openTeamChat = () => step.myTeamId && openChannel(`team:${step.myTeamId}`);
+            if (step.phase === 'briefing') return <MissionBriefing s={s} step={step} g={g} openTeamChat={openTeamChat} />;
             return (
               <Card>
+                <p className="text-xs uppercase tracking-[0.3em] text-gold">Mission {step.ordinal}</p>
                 <Title sub={step.description}>{step.name}</Title>
-                <MissionBody s={s} step={step} g={g} openTeamChat={() => step.myTeamId && openChannel(`team:${step.myTeamId}`)} />
-                {step.result ? (
-                  <p className="mt-3 rounded-lg bg-black/30 p-3 text-center">
-                    {step.result.winnerTeamId ? (
-                      <>
-                        Mission over. The <b>{step.teams.find((t) => t.id === step.result!.winnerTeamId)?.name}</b> won. One of them now holds a secret 🛡️ shield
-                        against tonight’s murder. If it’s you, it’s in your diary.
-                      </>
-                    ) : (
-                      'Mission over. No team succeeded, so nobody earned a shield.'
-                    )}
-                  </p>
-                ) : null}
+                {step.view ? <MissionBody s={s} step={step} g={g} openTeamChat={openTeamChat} /> : null}
+                {step.result ? <MissionResult step={step} /> : null}
               </Card>
             );
+          }
           case 'ROUNDTABLE':
+            if (step.phase === 'briefing') return <RoundtableBriefing s={s} rt={step} g={g} />;
             return <Roundtable s={s} rt={step} g={g} />;
           case 'NIGHT':
             return <Night s={s} openDiary={openDiary} />;
@@ -76,6 +74,52 @@ export function StepCard({ s, g, openChannel, openDiary }: { s: ViewerState; g: 
             return <Finale s={s} />;
         }
       })()}
+    </div>
+  );
+}
+
+function MissionResult({ step }: { step: MiniGameStepView }) {
+  const r = step.result!;
+  const team = (id: string) => step.teams.find((t) => t.id === id)?.name ?? '?';
+  const score = (id: string) => r.teams.find((t) => t.teamId === id)?.score ?? 0;
+  const winner = r.winnerTeamId;
+  return (
+    <div className="mt-3 rounded-lg bg-black/30 p-3 text-center">
+      <ul className="mb-2 flex flex-wrap justify-center gap-2 text-xs">
+        {[...r.teams]
+          .sort((a, b) => b.score - a.score)
+          .map((t) => (
+            <li key={t.teamId} className={`rounded-full px-2 py-1 ${t.teamId === winner ? 'bg-gold/25 text-gold' : 'bg-black/30 text-muted'}`}>
+              {team(t.teamId)}: {t.score} pts {t.success ? '✓' : '✗'}
+            </li>
+          ))}
+      </ul>
+      {winner ? (
+        <>
+          <p>
+            Mission over. Team <b>{team(winner)}</b> won.
+          </p>
+          {r.tiebreak ? (
+            <p className="mt-1 text-sm text-muted">
+              {r.tiebreak.tiedIds.map(team).join(' and ')} tied on {score(winner)} points.{' '}
+              {r.tiebreak.by === 'time' ? `Team ${team(winner)} finished first, so they take it.` : 'They finished at the same moment, so it was drawn at random.'}
+            </p>
+          ) : null}
+          <p className="mt-1 text-sm">
+            {step.prize === 'shortlist'
+              ? 'They now choose the three players who are up for murder tonight.'
+              : step.prize === 'shield'
+                ? 'One of them now secretly holds a 🛡️ shield against the next murder. If it’s you, it’s in your diary.'
+                : null}
+          </p>
+        </>
+      ) : (
+        <p>
+          {step.prize === 'shortlist'
+            ? 'Mission over. No team reached the target, so the highest-scoring team chooses the shortlist.'
+            : 'Mission over. No team reached the target, so nobody earned a shield.'}
+        </p>
+      )}
     </div>
   );
 }
@@ -341,9 +385,18 @@ function Endgame({ s, eg, g }: { s: ViewerState; eg: EndgameView; g: GameHook })
   }
   return (
     <Card>
-      <Title sub="If every one of you votes END, the game ends now. If even one votes to continue, there will be another mission and another banishment.">
-        The endgame
-      </Title>
+      <Title sub="Do you trust everyone left at this table?">The endgame</Title>
+      <div className="mb-4 rounded-xl bg-black/30 p-3 text-sm leading-relaxed">
+        <p>
+          <b>End the game</b> only if you believe every traitor is gone. The game ends only if <b>every</b> survivor chooses to end. Then all roles are revealed: no traitors left
+          means the Faithful win; even one traitor left means the traitors win, and take it all.
+        </p>
+        <p className="mt-2">
+          <b>Banish again</b> if you think a traitor is still here. If even one of you chooses this, the game goes on: another mission, another round table and another
+          banishment, and then you decide again.
+        </p>
+        <p className="mt-2 text-muted">Nobody sees how anyone chose until everyone has decided, and then only the totals.</p>
+      </div>
       {eg.phase === 'voting' ? (
         alive ? (
           <div className="grid grid-cols-2 gap-3">

@@ -6,7 +6,7 @@ import { partition } from './minigames/teams';
 import type { Participant, ViewerInfo } from './minigames/types';
 import { type PlanStep, assignModules, checkViability, generatePlan, validatePlan } from './plan';
 import { type Rng, pick, randomHex, shuffle } from './rng';
-import { computeWindow, floorMinutes, localDate, revoteMs, spedUp } from './schedule';
+import { computeWindow, effectiveMode, floorMinutes, localDate, revoteMs, spedUp } from './schedule';
 import {
   type GameState,
   type PlayerState,
@@ -245,7 +245,10 @@ function handle(s: GameState, cmd: Command, ctx: Ctx, out: EngineEvent[]) {
       if (!isAlive(p)) fail('Only living players can be marked inactive.');
       p.inactive = cmd.inactive;
       em.pub('PLAYER_INACTIVE', { playerId: p.id, inactive: p.inactive });
-      if (s.status === 'running') maybeAutoClose(s, ctx, em);
+      if (s.status === 'running') {
+        maybeAutoClose(s, ctx, em);
+        maybeEndBriefing(s, ctx, em);
+      }
       return;
     }
     case 'EditConfig': {
@@ -299,7 +302,7 @@ function handle(s: GameState, cmd: Command, ctx: Ctx, out: EngineEvent[]) {
       requireHost(a);
       requireRunning(s);
       if (cmd.stepIndex !== s.stepIndex) return; // stale click: idempotent no-op
-      if (s.config.schedule.mode === 'scheduled' && !timing(s).rehearsal.enabled)
+      if (s.config.schedule.mode === 'scheduled' && !timing(s).rehearsal.enabled && !inBriefing(s))
         fail('This game runs on a fixed schedule. Use Extend or Skip instead.');
       return hostAdvance(s, ctx, em);
     }
@@ -340,14 +343,25 @@ function handle(s: GameState, cmd: Command, ctx: Ctx, out: EngineEvent[]) {
     case 'Ack': {
       requireRunning(s);
       const st = currentStep(s);
-      if (!st || cmd.stepIndex !== s.stepIndex || !['INTRO', 'RULES', 'ROLE_REVEAL'].includes(st.kind)) return;
+      if (!st || cmd.stepIndex !== s.stepIndex) return;
+      const briefing = inBriefing(s);
+      if (!briefing && !['INTRO', 'RULES', 'ROLE_REVEAL'].includes(st.kind)) return;
       if (!inGame(a)) fail('Not in the game.', 403);
       const key = String(s.stepIndex);
       const list = (s.acks[key] ??= []);
       if (!list.includes(a.id)) list.push(a.id);
+      if (briefing) {
+        const req = briefingRequired(s);
+        em.pub('ACK_PROGRESS', { stepIndex: s.stepIndex, count: req.filter((id) => list.includes(id)).length, total: req.length });
+        maybeEndBriefing(s, ctx, em);
+        return;
+      }
       em.pub('ACK_PROGRESS', { stepIndex: s.stepIndex, count: list.length, total: s.players.filter(inGame).length });
       return;
     }
+    case 'SubmitShortlist':
+      requireRunning(s);
+      return submitShortlist(s, a, cmd.targetIds, em);
     case 'CastVote':
       requireRunning(s);
       return castVote(s, a, cmd.round, cmd.targetId, ctx, em);
@@ -446,6 +460,7 @@ function startGame(s: GameState, ctx: Ctx, em: Emitter) {
   s.steps = missions.map((p, idx) => ({ ...p, idx, status: 'pending', startedAt: null, endedAt: null }));
   s.status = 'running';
   s.startedAt = ctx.now.toISOString();
+  s.briefings = s.config.briefings !== false;
   s.startDate = s.config.schedule.startDate ?? localDate(ctx.now, s.config.schedule.timezone);
 
   em.pub('GAME_STARTED', { playerCount: n, traitorCount: t, commitment: s.commitment.hash });
@@ -500,9 +515,15 @@ function openStep(s: GameState, idx: number, ctx: Ctx, em: Emitter): void {
         revealNextAt: null,
         outcome: null,
       };
+      if (s.briefings) {
+        s.roundtable.phase = 'briefing';
+        s.roundtable.briefingEndsAt = startBriefingClock(s, ctx, win.votingOpensAt ?? win.closesAt);
+        break;
+      }
       if (!win.votingOpensAt) em.pub('VOTING_OPENED', { round: 1 });
       break;
     case 'NIGHT':
+      settleShortlistAtNightfall(s, idx, ctx, em);
       s.night = {
         stepIdx: idx,
         recruitEnabled: st.recruitNight && s.config.recruitment.mode !== 'off',
@@ -538,6 +559,7 @@ function closeCurrent(s: GameState, ctx: Ctx, em: Emitter, mode: 'resolve' | 'sk
     case 'NIGHT':
       if (mode === 'resolve') resolveNight(s, ctx, em);
       else s.morning = { stepIdx: null, nightStepIdx: st.idx, victimId: null, recruitTargetId: null };
+      if (s.shortlist && s.shortlist.nightStepIdx === st.idx) s.shortlist.status = 'used';
       break;
     case 'ROUNDTABLE':
       if (s.roundtable && s.roundtable.phase !== 'done') {
@@ -576,6 +598,7 @@ function advance(s: GameState, ctx: Ctx, em: Emitter, mode: 'resolve' | 'skip') 
 function hostAdvance(s: GameState, ctx: Ctx, em: Emitter) {
   const st = currentStep(s);
   if (!st) return;
+  if (inBriefing(s)) return endBriefing(s, ctx, em, 'host');
   if (st.kind === 'ROUNDTABLE' && s.roundtable) {
     const rt = s.roundtable;
     switch (rt.phase) {
@@ -601,8 +624,9 @@ export function advanceLabel(s: GameState): string | null {
   if (s.status !== 'running') return null;
   const st = currentStep(s);
   if (!st) return null;
+  if (inBriefing(s)) return st.kind === 'MINIGAME' ? 'Start the mission now' : 'Start the round table now';
   if (st.kind === 'ROUNDTABLE' && s.roundtable) {
-    return { debate: 'Open voting', voting: 'Close voting', awaiting_reveal: 'Start reveal', revealing: null, done: 'Continue to next step' }[
+    return { briefing: null, debate: 'Open voting', voting: 'Close voting', awaiting_reveal: 'Start reveal', revealing: null, done: 'Continue to next step' }[
       s.roundtable.phase
     ];
   }
@@ -617,7 +641,9 @@ function shiftTimers(s: GameState, delta: number) {
   if (s.roundtable) {
     s.roundtable.votingOpensAt = shift(s.roundtable.votingOpensAt);
     s.roundtable.revealNextAt = shift(s.roundtable.revealNextAt);
+    if (s.roundtable.briefingEndsAt) s.roundtable.briefingEndsAt = shift(s.roundtable.briefingEndsAt);
   }
+  if (s.minigame?.briefingEndsAt) s.minigame.briefingEndsAt = shift(s.minigame.briefingEndsAt);
   for (const o of s.offers) if (o.status === 'pending') o.expiresAt = shift(o.expiresAt);
 }
 
@@ -636,7 +662,113 @@ function syncBuzz(s: GameState, ctx: Ctx, em: Emitter, reason: string, card: str
 
 /** Games saved before the advantages existed have no block in their stored config. */
 function advantagesOf(s: GameState): GameConfigT['advantages'] {
-  return (s.config as Partial<GameConfigT>).advantages ?? { shields: true, secretMissions: true };
+  return (s.config as Partial<GameConfigT>).advantages ?? { shields: true, secretMissions: true, shortlist: false };
+}
+
+// ---------------------------------------------------------------------------
+// The murder shortlist: once a game, the winning team of a mission names three
+// players. That night only they can be murdered, and shields don't count.
+// ---------------------------------------------------------------------------
+
+/**
+ * The mission that decides the shortlist: the 3rd mission that has a night after it,
+ * or the last such mission if there are fewer than three (short one-evening games).
+ * Uses the public plan only.
+ */
+export function shortlistMissionIdx(s: GameState): number | null {
+  if (!advantagesOf(s).shortlist) return null;
+  if (s.shortlist) return s.shortlist.missionStepIdx;
+  const nights = s.steps.filter((x) => x.kind === 'NIGHT').map((x) => x.idx);
+  const lastNight = nights.length ? Math.max(...nights) : -1;
+  const candidates = s.steps.filter((x) => x.kind === 'MINIGAME' && x.idx < lastNight && x.status !== 'skipped').map((x) => x.idx);
+  if (candidates.length === 0) return null;
+  return candidates[Math.min(2, candidates.length - 1)]!;
+}
+
+export function isShortlistMission(s: GameState, stepIdx: number): boolean {
+  return shortlistMissionIdx(s) === stepIdx && (!s.shortlist || s.shortlist.missionStepIdx === stepIdx);
+}
+
+function startShortlist(s: GameState, teamId: string, em: Emitter) {
+  if (s.shortlist) return;
+  const team = s.minigame?.teams.find((t) => t.id === teamId);
+  const memberIds = (team?.memberIds ?? []).filter((id) => isAlive(player(s, id)!));
+  if (!team || memberIds.length === 0) return;
+  s.shortlist = {
+    missionStepIdx: s.minigame!.stepIdx,
+    teamId,
+    teamName: team.name,
+    memberIds,
+    picks: {},
+    status: 'choosing',
+    names: null,
+    method: null,
+    nightStepIdx: null,
+  };
+  em.pub('SHORTLIST_STARTED', { stepIndex: s.minigame!.stepIdx, teamId, memberIds });
+}
+
+function shortlistSize(s: GameState): number {
+  return Math.min(3, alivePlayers(s).length);
+}
+
+function submitShortlist(s: GameState, a: PlayerState, targetIds: string[], em: Emitter) {
+  const sl = s.shortlist;
+  if (!sl || sl.status !== 'choosing') fail('There is no shortlist to choose right now.');
+  if (!sl!.memberIds.includes(a.id) || !isAlive(a)) fail('Only the winning team chooses the shortlist.', 403);
+  const ids = [...new Set(targetIds)];
+  if (ids.length !== targetIds.length) fail('Pick three different players.', 400);
+  if (ids.length > shortlistSize(s)) fail('Pick at most three players.', 400);
+  for (const id of ids) {
+    const t = player(s, id);
+    if (!t || !isAlive(t)) fail('That player cannot be chosen.', 400);
+  }
+  sl!.picks[a.id] = ids;
+  em.players('SHORTLIST_PICK', sl!.memberIds, { playerId: a.id, targetIds: ids });
+  const voters = sl!.memberIds.filter((id) => isAlive(player(s, id)!));
+  const key = (x: string[] | undefined) => (x && x.length === shortlistSize(s) ? [...x].sort().join(',') : null);
+  const first = key(sl!.picks[voters[0]!]);
+  if (first && voters.every((id) => key(sl!.picks[id]) === first)) setShortlist(s, [...sl!.picks[voters[0]!]!], 'agreed', em);
+}
+
+function setShortlist(s: GameState, names: string[], method: 'agreed' | 'fallback', em: Emitter) {
+  const sl = s.shortlist!;
+  sl.names = names;
+  sl.method = method;
+  sl.status = 'set';
+  em.pub('SHORTLIST_SET', { names, method });
+}
+
+/** At nightfall a shortlist still being argued over is settled by the most-picked names. */
+function settleShortlistAtNightfall(s: GameState, nightIdx: number, ctx: Ctx, em: Emitter) {
+  const sl = s.shortlist;
+  if (!sl) return;
+  if (sl.status === 'choosing') {
+    const count: Record<string, number> = {};
+    for (const id of sl.memberIds) for (const t of sl.picks[id] ?? []) if (isAlive(player(s, t)!)) count[t] = (count[t] ?? 0) + 1;
+    const n = shortlistSize(s);
+    // Ties and empty slots are drawn at random from living players (never by role, which would leak).
+    const ranked = shuffle(Object.keys(count), ctx.rng).sort((x, y) => count[y]! - count[x]!);
+    const names = ranked.slice(0, n);
+    const rest = shuffle(alivePlayers(s).map((p) => p.id).filter((id) => !names.includes(id)), ctx.rng);
+    while (names.length < n && rest.length) names.push(rest.shift()!);
+    setShortlist(s, names, 'fallback', em);
+  }
+  if (sl.status === 'set' && sl.nightStepIdx === null) sl.nightStepIdx = nightIdx;
+}
+
+export function shortlistTonight(s: GameState): boolean {
+  const sl = s.shortlist;
+  return !!sl && sl.status === 'set' && !!s.night && sl.nightStepIdx === s.night.stepIdx && currentStep(s)?.kind === 'NIGHT';
+}
+
+/** Who the traitors may murder now: living faithful, narrowed to the shortlist on its night (unless none of them is faithful). */
+export function murderTargets(s: GameState): string[] {
+  const all = aliveFaithfulIds(s);
+  if (!shortlistTonight(s)) return all;
+  const names = new Set(s.shortlist!.names ?? []);
+  const narrowed = all.filter((id) => names.has(id));
+  return narrowed.length ? narrowed : all;
 }
 
 /**
@@ -806,13 +938,25 @@ function shieldIntel(s: GameState): string {
   return `Intel: ${names.length === 1 ? `${names[0]} holds a shield` : `${names.join(' and ')} hold shields`} until the next night is over.`;
 }
 
-/** The winning team: the best-scoring team that succeeded (ties drawn at random), or none. */
-function missionWinner(teams: Array<{ teamId: string; success: boolean; score: number }>, ctx: Ctx): string | null {
+/**
+ * The winning team: the best-scoring team that succeeded. A tie on score goes to
+ * the team that finished first; only if that is also equal is it drawn at random.
+ */
+export function missionWinner(
+  teams: Array<{ teamId: string; success: boolean; score: number; finishedAt?: string | null }>,
+  ctx: Ctx,
+): { teamId: string; tiebreak: { tiedIds: string[]; by: 'time' | 'random' } | null } | null {
   const ok = teams.filter((t) => t.success);
   if (ok.length === 0) return null;
   const best = Math.max(...ok.map((t) => t.score));
   const top = ok.filter((t) => t.score === best);
-  return top[ctx.rng.int(top.length)]!.teamId;
+  if (top.length === 1) return { teamId: top[0]!.teamId, tiebreak: null };
+  const when = (t: (typeof top)[number]) => (t.finishedAt ? new Date(t.finishedAt).getTime() : Infinity);
+  const first = Math.min(...top.map(when));
+  const fastest = top.filter((t) => when(t) === first);
+  const tiedIds = top.map((t) => t.teamId);
+  if (fastest.length === 1 && first !== Infinity) return { teamId: fastest[0]!.teamId, tiebreak: { tiedIds, by: 'time' } };
+  return { teamId: fastest[ctx.rng.int(fastest.length)]!.teamId, tiebreak: { tiedIds, by: 'random' } };
 }
 
 /** One random living member of the winning team gets a secret shield. */
@@ -917,7 +1061,11 @@ function setSpeed(s: GameState, speed: number, ctx: Ctx, em: Emitter) {
     const ms = spedUp(left / 60_000, speed / old, floorMinutes(kind)) * 60_000;
     s.stepClosesAt = new Date(now + ms).toISOString();
   } else s.stepClosesAt = scale(s.stepClosesAt);
-  if (s.roundtable && currentStep(s)?.kind === 'ROUNDTABLE') s.roundtable.votingOpensAt = scale(s.roundtable.votingOpensAt);
+  if (s.roundtable && currentStep(s)?.kind === 'ROUNDTABLE') {
+    s.roundtable.votingOpensAt = scale(s.roundtable.votingOpensAt);
+    if (s.roundtable.briefingEndsAt) s.roundtable.briefingEndsAt = scale(s.roundtable.briefingEndsAt);
+  }
+  if (s.minigame?.briefingEndsAt) s.minigame.briefingEndsAt = scale(s.minigame.briefingEndsAt);
   for (const o of s.offers) if (o.status === 'pending') o.expiresAt = scale(o.expiresAt);
   s.speed = speed;
   em.pub('SPEED_CHANGED', { speed, closesAt: s.stepClosesAt });
@@ -1214,6 +1362,7 @@ function nightPick(s: GameState, a: PlayerState, kind: 'murder' | 'recruit', tar
   if (targetId !== null) {
     const t = player(s, targetId);
     if (!t || !isAlive(t) || roleOf(s, t.id) !== 'faithful') fail('That player cannot be chosen.', 400);
+    if (kind === 'murder' && !murderTargets(s).includes(targetId)) fail('Tonight you can only murder someone on the shortlist.', 400);
   }
   night!.picks[kind][a.id] = targetId;
   em.traitors('NIGHT_PICK', { kind, traitorId: a.id, targetId });
@@ -1236,12 +1385,14 @@ function resolveNight(s: GameState, ctx: Ctx, em: Emitter) {
     return p && isAlive(p) && roleOf(s, id) === 'faithful' ? id : null;
   };
   let murder = night ? valid(unanimousPick(traitors, night.picks.murder)) : null;
+  if (murder && !murderTargets(s).includes(murder)) murder = null;
+  const shortlistNight = shortlistTonight(s);
   let recruit = night?.recruitEnabled ? valid(unanimousPick(traitors, night.picks.recruit)) : null;
   if (recruit && recruit === murder) recruit = null;
   if (recruit && s.config.recruitment.mode === 'instead_of_murder') murder = null;
   // A shield blocks the murder. Only the traitors learn why; the morning just says nobody died.
   let blocked: string | null = null;
-  if (murder && (s.shields ?? []).some((x) => x.playerId === murder)) {
+  if (murder && !shortlistNight && (s.shields ?? []).some((x) => x.playerId === murder)) {
     blocked = murder;
     murder = null;
     em.traitors('MURDER_BLOCKED', { stepIndex: st.idx, targetId: blocked });
@@ -1393,11 +1544,101 @@ function startMinigame(s: GameState, st: StepState, ctx: Ctx, em: Emitter) {
     ctx.rng,
     () => nextId(s, 't'),
   );
-  const state = mod.setup({ participants, teams, rng: ctx.rng, now: ctx.now, oneDay: s.config.days === 1, usedContent: s.usedContent ?? [] });
-  if (mod.contentIds) s.usedContent = [...(s.usedContent ?? []), ...mod.contentIds(state)];
-  s.minigame = { stepIdx: st.idx, module: mod.id, state, teams, status: 'active', result: null };
+  s.minigame = { stepIdx: st.idx, module: mod.id, state: null, teams, status: 'active', phase: 'live', result: null };
   em.pub('MINIGAME_STARTED', { stepIndex: st.idx, module: mod.id, teams: teams.map((t) => ({ id: t.id, name: t.name, memberIds: t.memberIds })) });
   dealSecretMissions(s, st, ctx, em);
+  if (s.briefings) {
+    // Teams are drawn now so the launch page can show them; the mission itself is set up when everyone is ready.
+    s.minigame.phase = 'briefing';
+    s.minigame.briefingEndsAt = startBriefingClock(s, ctx, s.stepClosesAt ? new Date(s.stepClosesAt) : null);
+    return;
+  }
+  setupMission(s, ctx);
+}
+
+/** Set up the mission's module state (questions, codes, traitor tools) when it goes live. */
+function setupMission(s: GameState, ctx: Ctx) {
+  const mg = s.minigame!;
+  const mod = getModule(mg.module);
+  const members = new Set(mg.teams.flatMap((t) => t.memberIds));
+  const participants: Participant[] = s.players.filter((p) => members.has(p.id)).map((p) => ({ ...viewerInfo(s, p), name: p.name }));
+  const state = mod.setup({ participants, teams: mg.teams, rng: ctx.rng, now: ctx.now, oneDay: s.config.days === 1, usedContent: s.usedContent ?? [] });
+  if (mod.contentIds) s.usedContent = [...(s.usedContent ?? []), ...mod.contentIds(state)];
+  mg.state = state;
+}
+
+// ---------------------------------------------------------------------------
+// Launch pages (briefings): everyone reads the rules or the scene and taps Ready.
+// ---------------------------------------------------------------------------
+
+const BRIEFING_MAX_MIN = 30;
+
+export function inBriefing(s: GameState): boolean {
+  const st = currentStep(s);
+  if (!st || st.status !== 'active') return false;
+  if (st.kind === 'MINIGAME') return s.minigame?.stepIdx === st.idx && s.minigame.phase === 'briefing';
+  if (st.kind === 'ROUNDTABLE') return s.roundtable?.stepIdx === st.idx && s.roundtable.phase === 'briefing';
+  return false;
+}
+
+/** Who must tap Ready: the mission's active team members, or the round table's voters. */
+export function briefingRequired(s: GameState): string[] {
+  const st = currentStep(s);
+  if (st?.kind === 'MINIGAME' && s.minigame) {
+    const ids = new Set(s.minigame.teams.flatMap((t) => t.memberIds));
+    return s.players.filter((p) => ids.has(p.id) && inGame(p) && !p.inactive).map((p) => p.id);
+  }
+  return eligibleVoterIds(s);
+}
+
+/**
+ * One-evening games wait for everyone (or the host) with the clock stopped, and the
+ * step's timer starts when the briefing ends. Scheduled games keep their window and
+ * the briefing ends by itself after half an hour (or before the next deadline).
+ */
+function startBriefingClock(s: GameState, ctx: Ctx, limit: Date | null): string | null {
+  if (effectiveMode(timing(s)) === 'relative') {
+    s.stepClosesAt = null;
+    return null;
+  }
+  const speed = (s.speed ?? 1) * (s.config.rehearsal.enabled ? s.config.rehearsal.speed : 1);
+  let end = ctx.now.getTime() + (BRIEFING_MAX_MIN * 60_000) / speed;
+  if (limit) end = Math.min(end, limit.getTime() - 60_000);
+  return new Date(Math.max(end, ctx.now.getTime())).toISOString();
+}
+
+function maybeEndBriefing(s: GameState, ctx: Ctx, em: Emitter) {
+  if (!inBriefing(s)) return;
+  const req = briefingRequired(s);
+  const ready = s.acks[String(s.stepIndex)] ?? [];
+  if (req.length > 0 && req.every((id) => ready.includes(id))) endBriefing(s, ctx, em, 'ready');
+}
+
+function endBriefing(s: GameState, ctx: Ctx, em: Emitter, reason: 'ready' | 'host' | 'time') {
+  const st = currentStep(s);
+  if (!st || !inBriefing(s)) return;
+  const relative = effectiveMode(timing(s)) === 'relative';
+  const reopen = () => {
+    if (!relative) return;
+    const win = computeWindow(timing(s), st, ctx.now, s.startDate ?? localDate(ctx.now, s.config.schedule.timezone));
+    s.stepClosesAt = win.closesAt?.toISOString() ?? null;
+  };
+  if (st.kind === 'MINIGAME') {
+    const mg = s.minigame!;
+    mg.phase = 'live';
+    mg.briefingEndsAt = null;
+    setupMission(s, ctx);
+    reopen();
+    em.pub('BRIEFING_ENDED', { stepIndex: st.idx, kind: st.kind, reason, closesAt: s.stepClosesAt });
+    if (getModule(mg.module).isDone(mg.state)) finishMinigame(s, ctx, em);
+    return;
+  }
+  const rt = s.roundtable!;
+  rt.briefingEndsAt = null;
+  reopen();
+  rt.phase = 'debate';
+  em.pub('BRIEFING_ENDED', { stepIndex: st.idx, kind: st.kind, reason, closesAt: s.stepClosesAt });
+  if (!rt.votingOpensAt || ctx.now.getTime() >= new Date(rt.votingOpensAt).getTime()) openVoting(s, em);
 }
 
 function miniGameAction(s: GameState, a: PlayerState, action: unknown, ctx: Ctx, em: Emitter) {
@@ -1405,6 +1646,7 @@ function miniGameAction(s: GameState, a: PlayerState, action: unknown, ctx: Ctx,
   const mg = s.minigame;
   if (st?.kind !== 'MINIGAME' || !mg || mg.stepIdx !== st.idx) fail('There is no mission right now.');
   if (mg!.status !== 'active') fail('This mission is over.');
+  if (mg!.phase === 'briefing') fail("The mission hasn't started yet. Tap Ready on the briefing.");
   if (!inGame(a)) fail('Not in the game.', 403);
   const mod = getModule(mg!.module);
   const res = mod.handleAction(mg!.state, viewerInfo(s, a), action, { now: ctx.now, rng: ctx.rng, teams: mg!.teams });
@@ -1420,13 +1662,25 @@ function miniGameAction(s: GameState, a: PlayerState, action: unknown, ctx: Ctx,
 function finishMinigame(s: GameState, ctx: Ctx, em: Emitter) {
   const mg = s.minigame;
   if (!mg || mg.status !== 'active') return;
+  if (mg.phase === 'briefing') {
+    // Time ran out before the mission began: nobody wins anything.
+    mg.status = 'done';
+    checkSecretMissions(s, 'MINIGAME', ctx, em);
+    return;
+  }
   const mod = getModule(mg.module);
   const result = mod.result(mg.state);
   mg.status = 'done';
-  const winnerTeamId = missionWinner(result.teams, ctx);
-  mg.result = { teams: result.teams, winnerTeamId };
-  em.pub('MINIGAME_RESULT', { stepIndex: mg.stepIdx, module: mg.module, teams: result.teams, winnerTeamId });
-  if (winnerTeamId) awardShield(s, winnerTeamId, mg.stepIdx, ctx, em);
+  const win = missionWinner(result.teams, ctx);
+  const winnerTeamId = win?.teamId ?? null;
+  const tiebreak = win?.tiebreak ?? null;
+  mg.result = { teams: result.teams, winnerTeamId, tiebreak };
+  em.pub('MINIGAME_RESULT', { stepIndex: mg.stepIdx, module: mg.module, teams: result.teams, winnerTeamId, tiebreak });
+  if (isShortlistMission(s, mg.stepIdx)) {
+    // The shortlist always happens: if no team reached the target, the best-scoring team (finish time breaks ties) chooses.
+    const chooser = winnerTeamId ?? missionWinner(result.teams.filter((t) => t.score > 0).map((t) => ({ ...t, success: true })), ctx)?.teamId ?? null;
+    if (chooser) startShortlist(s, chooser, em);
+  } else if (winnerTeamId) awardShield(s, winnerTeamId, mg.stepIdx, ctx, em);
   checkSecretMissions(s, 'MINIGAME', ctx, em);
 }
 
@@ -1451,7 +1705,9 @@ function tick(s: GameState, ctx: Ctx, em: Emitter) {
   const st = currentStep(s);
   if (!st || st.status !== 'active') return;
   const mg = s.minigame;
-  if (st.kind === 'MINIGAME' && mg && mg.status === 'active' && mg.stepIdx === st.idx) {
+  const briefEnd = st.kind === 'MINIGAME' ? mg?.briefingEndsAt : st.kind === 'ROUNDTABLE' ? s.roundtable?.briefingEndsAt : null;
+  if (inBriefing(s) && briefEnd && now >= new Date(briefEnd).getTime()) endBriefing(s, ctx, em, 'time');
+  if (st.kind === 'MINIGAME' && mg && mg.status === 'active' && mg.stepIdx === st.idx && mg.phase !== 'briefing') {
     const mod = getModule(mg.module);
     const r = mod.onTick?.(mg.state, { now: ctx.now, rng: ctx.rng, teams: mg.teams });
     if (r) {
@@ -1470,6 +1726,11 @@ function tick(s: GameState, ctx: Ctx, em: Emitter) {
     const dueNow = s.stepClosesAt !== null && now >= new Date(s.stepClosesAt).getTime();
     if (!dueNow) return;
     switch (rt.phase) {
+      case 'briefing':
+        endBriefing(s, ctx, em, 'time');
+        closeVoting(s, ctx, em);
+        startReveal(s, ctx, em);
+        return;
       case 'debate':
       case 'voting':
         closeVoting(s, ctx, em);
@@ -1515,12 +1776,17 @@ export function nextWakeAt(s: GameState): string | null {
   if (s.roundtable && currentStep(s)?.kind === 'ROUNDTABLE') {
     if (s.roundtable.phase === 'debate' && s.roundtable.votingOpensAt) times.push(new Date(s.roundtable.votingOpensAt).getTime());
     if (s.roundtable.phase === 'revealing' && s.roundtable.revealNextAt) times.push(new Date(s.roundtable.revealNextAt).getTime());
+    if (s.roundtable.phase === 'briefing' && s.roundtable.briefingEndsAt) times.push(new Date(s.roundtable.briefingEndsAt).getTime());
   }
   for (const o of s.offers) if (o.status === 'pending' && o.expiresAt) times.push(new Date(o.expiresAt).getTime());
   const mg = s.minigame;
   if (mg && mg.status === 'active' && currentStep(s)?.kind === 'MINIGAME') {
-    const w = getModule(mg.module).nextWake?.(mg.state);
-    if (w) times.push(new Date(w).getTime());
+    if (mg.phase === 'briefing') {
+      if (mg.briefingEndsAt) times.push(new Date(mg.briefingEndsAt).getTime());
+    } else {
+      const w = getModule(mg.module).nextWake?.(mg.state);
+      if (w) times.push(new Date(w).getTime());
+    }
   }
   return times.length ? new Date(Math.min(...times)).toISOString() : null;
 }

@@ -9,6 +9,7 @@ interface VaultView {
   codeLength: number;
   teamId: string | null;
   myClues: string[];
+  clueChoice: { trueClue: string; falseClue: string } | null;
   sabotageNote: string | null;
   guesses: Array<{ by: string; guess: string; correct: boolean; inPlace: number; at: string }>;
   attemptsLeft: number | null;
@@ -60,7 +61,9 @@ export function Vault({ s, step, g, openTeamChat }: { s: ViewerState; step: Mini
       </div>
 
       <div className="rounded-xl border border-gold/40 bg-gold/5 p-3">
-        <p className="text-xs uppercase tracking-widest text-gold">{v.myClues.length > 1 ? 'Your clues. Share them with your team.' : 'Your clue. Share it with your team.'}</p>
+        <p className="text-xs uppercase tracking-widest text-gold">
+          {v.myClues.length + (v.clueChoice ? 1 : 0) > 1 ? 'Your clues. Share them in team chat.' : 'Your clue. Share it in team chat.'}
+        </p>
         <ul className="mt-2 flex flex-col gap-1.5">
           {v.myClues.map((c, i) => (
             <li key={i} className="font-display text-lg">
@@ -68,13 +71,26 @@ export function Vault({ s, step, g, openTeamChat }: { s: ViewerState; step: Mini
             </li>
           ))}
         </ul>
+        {v.clueChoice ? (
+          <div className="mt-3 grid gap-2">
+            <p className="text-xs uppercase tracking-widest text-traitor">Pick one of these to share</p>
+            <p className="rounded-lg border border-emerald-700/60 bg-emerald-900/20 p-2">
+              <span className="block text-xs text-muted">True</span>
+              <span className="font-display text-lg">“{v.clueChoice.trueClue}”</span>
+            </p>
+            <p className="rounded-lg border border-traitor/60 bg-traitor/10 p-2">
+              <span className="block text-xs text-muted">False</span>
+              <span className="font-display text-lg">“{v.clueChoice.falseClue}”</span>
+            </p>
+          </div>
+        ) : null}
         {v.sabotageNote ? <p className="mt-3 rounded-lg bg-traitor/15 p-2 text-sm text-traitor">{v.sabotageNote}</p> : null}
       </div>
 
       {closed ? (
         <div className={`rounded-xl p-4 text-center ${v.solved ? 'bg-emerald-900/40' : 'bg-blood/25'}`}>
           <p className="font-display text-2xl">{v.solved ? 'The vault is open!' : 'The vault stays shut.'}</p>
-          {v.revealedCode ? <p className="mt-1 text-sm text-muted">The code was {v.revealedCode}</p> : null}
+          {v.revealedCode ? <p className="mt-1 text-sm text-muted">The code was {v.revealedCode}</p> : <p className="mt-1 text-sm text-muted">The code stays secret.</p>}
         </div>
       ) : (
         <form onSubmit={submit} className="flex gap-2">

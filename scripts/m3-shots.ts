@@ -33,6 +33,11 @@ for (let i = 0; i < 10; i++) {
   if (s.step?.kind === 'MINIGAME') break;
   await host({ type: 'HostAdvance', stepIndex: s.game.stepIndex });
 }
+// Past the mission's launch page.
+{
+  const s = await state();
+  if (s.step?.phase === 'briefing') await host({ type: 'HostAdvance', stepIndex: s.game.stepIndex });
+}
 
 // Challenge: host view, start timer, table screen.
 await page.goto(`${base}/g/${code}`);

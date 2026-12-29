@@ -1,4 +1,5 @@
 import { RARE, type RarePrompt } from '../content/rare';
+import { RARE_HARD } from '../content/rare2';
 import { pick, shuffle } from '../rng';
 import { earliest, freshPick, graceMs, locksAt, majority, roundReady, teamOf } from './common';
 import { matchAnswer } from './match';
@@ -28,6 +29,8 @@ export interface RareTeam {
     points: number;
     entries: Array<{ playerId: string; raw: string; answer: string | null; tier: number | null; points: number; duplicate: boolean }>;
   }>;
+  /** When the last prompt was settled: the tiebreak between equal scores. */
+  finishedAt?: string | null;
 }
 
 export interface RareState {
@@ -35,13 +38,15 @@ export interface RareState {
   teams: Record<string, RareTeam>;
 }
 
-const BY_ID = new Map<string, RarePrompt>(RARE.map((p) => [p.id, p]));
+// Old prompts stay in the lookup for games already in progress; new games draw the harder set.
+const BY_ID = new Map<string, RarePrompt>([...RARE, ...RARE_HARD].map((p) => [p.id, p]));
 const done = (t: RareTeam) => t.idx >= t.promptIds.length;
 
-function resolveRound(t: RareTeam) {
+function resolveRound(t: RareTeam, now: Date) {
   const prompt = BY_ID.get(t.promptIds[t.idx] ?? '');
   if (!prompt) {
     t.idx += 1;
+    if (done(t)) t.finishedAt = now.toISOString();
     return;
   }
   const seen = new Set<number>();
@@ -60,6 +65,7 @@ function resolveRound(t: RareTeam) {
   t.idx += 1;
   t.answers = {};
   t.majorityAt = null;
+  if (done(t)) t.finishedAt = now.toISOString();
 }
 
 function teamEvent(teamId: string, memberIds: string[], payload: Record<string, unknown>): ModuleEvent {
@@ -79,7 +85,7 @@ export const rareFinds: MiniGameModule<RareState> = {
 
   setup(ctx) {
     const n = ctx.oneDay ? 4 : 5;
-    const prompts = freshPick(RARE, n, ctx.usedContent, (xs) => shuffle(xs, ctx.rng));
+    const prompts = freshPick(RARE_HARD, n, ctx.usedContent, (xs) => shuffle(xs, ctx.rng));
     const state: RareState = { grace: graceMs(ctx.oneDay), teams: {} };
     for (const team of ctx.teams) {
       state.teams[team.id] = { memberIds: [...team.memberIds], promptIds: prompts.map((p) => p.id), idx: 0, answers: {}, majorityAt: null, results: [] };
@@ -142,7 +148,7 @@ export const rareFinds: MiniGameModule<RareState> = {
     if (!t.majorityAt && Object.keys(t.answers).length >= majority(t.memberIds.length)) t.majorityAt = ctx.now.toISOString();
     const events: ModuleEvent[] = [teamEvent(team.id, team.memberIds, { answered: Object.keys(t.answers).length })];
     if (roundReady(Object.keys(t.answers).length, t.memberIds.length, t.majorityAt, state.grace, ctx.now)) {
-      resolveRound(t);
+      resolveRound(t, ctx.now);
       events.push(teamEvent(team.id, team.memberIds, { round: t.idx }));
       if (done(t)) events.push({ type: 'MINIGAME_UPDATED', audience: { kind: 'public' }, payload: { teamId: team.id, finished: true } });
     }
@@ -156,7 +162,7 @@ export const rareFinds: MiniGameModule<RareState> = {
       if (done(t0) || !roundReady(Object.keys(t0.answers).length, t0.memberIds.length, t0.majorityAt, state.grace, ctx.now)) continue;
       next ??= structuredClone(state);
       const t = next.teams[id]!;
-      resolveRound(t);
+      resolveRound(t, ctx.now);
       events.push(teamEvent(id, t.memberIds, { round: t.idx }));
       if (done(t)) events.push({ type: 'MINIGAME_UPDATED', audience: { kind: 'public' }, payload: { teamId: id, finished: true } });
     }
@@ -179,7 +185,7 @@ export const rareFinds: MiniGameModule<RareState> = {
     const teams = Object.entries(state.teams).map(([teamId, t]) => {
       const score = t.results.reduce((a, r) => a + r.points, 0);
       // "Success" = averaging at least 1.5 points per member per round.
-      return { teamId, success: score * 2 >= t.promptIds.length * t.memberIds.length * 3, score };
+      return { teamId, success: score * 2 >= t.promptIds.length * t.memberIds.length * 3, score, finishedAt: t.finishedAt ?? null };
     });
     return { teams };
   },

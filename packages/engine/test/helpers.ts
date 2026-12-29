@@ -26,6 +26,9 @@ export class Harness {
     this.now = start;
     const rng = seededRng(seed);
     this.ctx = { now: this.now, rng, sha256 };
+    // Launch pages and the shortlist change the flow; tests opt in to them explicitly.
+    const c = config as GameConfigInput & { advantages?: Record<string, unknown> };
+    config = { briefings: false, ...c, advantages: { shortlist: false, ...(c.advantages ?? {}) } } as GameConfigInput;
     this.state = createGame({ id: 'g1', code: 'TESTGM', config, host: { id: this.hostId, name: 'Host', avatar: AV }, now: start });
   }
 

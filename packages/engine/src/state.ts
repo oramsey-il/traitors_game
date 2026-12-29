@@ -44,7 +44,10 @@ export interface VoteRound {
 
 export interface RoundtableState {
   stepIdx: number;
-  phase: 'debate' | 'voting' | 'awaiting_reveal' | 'revealing' | 'done';
+  /** 'briefing': the launch page; everyone reads the scene and taps Ready before the talking starts. */
+  phase: 'briefing' | 'debate' | 'voting' | 'awaiting_reveal' | 'revealing' | 'done';
+  /** Scheduled games only: when the briefing gives way to the round table by itself. */
+  briefingEndsAt?: string | null;
   votingOpensAt: string | null;
   rounds: VoteRound[];
   revealNextAt: string | null;
@@ -80,6 +83,20 @@ export interface EndgameState {
   result: { end: number; cont: number; decision: 'end' | 'continue' } | null;
 }
 
+export interface ShortlistState {
+  missionStepIdx: number;
+  teamId: string;
+  teamName: string;
+  /** Living members of the winning team when the mission ended: they choose. */
+  memberIds: string[];
+  picks: Record<string, string[]>;
+  status: 'choosing' | 'set' | 'used';
+  names: string[] | null;
+  /** How the names were settled: everyone agreed, or the most-picked names at nightfall. */
+  method: 'agreed' | 'fallback' | null;
+  nightStepIdx: number | null;
+}
+
 export interface Team {
   id: string;
   name: string;
@@ -92,7 +109,16 @@ export interface MiniGameRun {
   state: unknown;
   teams: Team[];
   status: 'active' | 'done';
-  result: { teams: Array<{ teamId: string; success: boolean; score: number }>; winnerTeamId: string | null } | null;
+  /** 'briefing': teams are drawn and shown, the module has not been set up yet (state is null). Missing = live (older games). */
+  phase?: 'briefing' | 'live';
+  /** Scheduled games only: when the briefing ends by itself. */
+  briefingEndsAt?: string | null;
+  result: {
+    teams: Array<{ teamId: string; success: boolean; score: number; finishedAt?: string | null }>;
+    winnerTeamId: string | null;
+    /** Set when several teams tied on score: decided by finish time, or at random if that tied too. */
+    tiebreak?: { tiedIds: string[]; by: 'time' | 'random' } | null;
+  } | null;
 }
 
 export type SecretTaskKind = 'team_win' | 'vote_for' | 'rally' | 'shun' | 'match' | 'few_votes';
@@ -166,6 +192,10 @@ export interface GameState {
   speed?: number;
   /** Mission content (question and prompt ids) already used in this game. */
   usedContent?: string[];
+  /** Games created with launch pages (briefings) before each mission and round table. */
+  briefings?: boolean;
+  /** The murder shortlist: the winning team of one mission names three players; that night only they can be murdered. */
+  shortlist?: ShortlistState | null;
   /** Secret missions, private to their holders. */
   secretTasks?: SecretTask[];
   /** Which mission deal (0 = first mission) each player's secret missions are handed out at. */

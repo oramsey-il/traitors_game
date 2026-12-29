@@ -45,8 +45,8 @@ describe('in-person challenge', () => {
     }
     expect(mod.isDone(st)).toBe(true);
     expect(mod.result(st).teams).toEqual([
-      { teamId: 'tA', success: true, score: 20 },
-      { teamId: 'tB', success: false, score: 0 },
+      { teamId: 'tA', success: true, score: 20, finishedAt: expect.any(String) },
+      { teamId: 'tB', success: false, score: 0, finishedAt: expect.any(String) },
     ]);
   });
 

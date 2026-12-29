@@ -303,6 +303,14 @@ function Settings({ s, g }: { s: ViewerState; g: GameHook }) {
           missions (1–2 each) that earn clues
         </label>
         <label className="mt-2 flex items-center gap-2">
+          <input type="checkbox" checked={draft.advantages?.shortlist !== false} onChange={(e) => set(['advantages', 'shortlist'], e.target.checked)} /> Murder shortlist: the 3rd
+          mission’s winners name three players who are up for murder that night
+        </label>
+        <label className="mt-2 flex items-center gap-2">
+          <input type="checkbox" checked={draft.briefings !== false} onChange={(e) => set(['briefings'], e.target.checked)} /> Launch pages: everyone reads the briefing and taps
+          Ready before each mission and round table
+        </label>
+        <label className="mt-2 flex items-center gap-2">
           <input type="checkbox" checked={draft.miniGames.shuffle !== false} onChange={(e) => set(['miniGames', 'shuffle'], e.target.checked)} /> Random order (drawn when the game starts)
         </label>
       </fieldset>

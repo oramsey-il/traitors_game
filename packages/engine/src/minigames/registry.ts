@@ -1,8 +1,10 @@
 import { challenge } from './challenge';
 import { atlasRelay, historyRelay, quizRelay } from './quiz';
 import { rareFinds } from './rare';
+import { timeline } from './timeline';
 import type { MiniGameModule } from './types';
 import { vault } from './vault';
+import { yearGuess } from './yearguess';
 
 export const MINIGAMES: Record<string, MiniGameModule<any>> = {
   vault,
@@ -10,6 +12,8 @@ export const MINIGAMES: Record<string, MiniGameModule<any>> = {
   atlas_relay: atlasRelay,
   history_relay: historyRelay,
   rare_finds: rareFinds,
+  timeline,
+  year_guess: yearGuess,
   challenge,
 };
 

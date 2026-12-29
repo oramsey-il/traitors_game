@@ -18,6 +18,8 @@ export interface ChallengeState {
   timerEndsAt: string | null;
   results: Record<string, boolean | null>;
   notes: Record<string, { text: string; real: boolean }>;
+  /** When the host marked each team: the tiebreak between teams that both won. */
+  markedAt?: Record<string, string>;
 }
 
 const BY_ID = new Map<string, Challenge>(CHALLENGES.map((c) => [c.id, c]));
@@ -75,6 +77,8 @@ export const challenge: MiniGameModule<ChallengeState> = {
     } else if (a?.type === 'result' && typeof a.teamId === 'string' && (typeof a.won === 'boolean' || a.won === null)) {
       if (!(a.teamId in next.results)) return { error: 'Unknown team' };
       next.results[a.teamId] = a.won;
+      // Marking order is the tiebreak: mark the team that finished first first.
+      next.markedAt = { ...(next.markedAt ?? {}), [a.teamId]: ctx.now.toISOString() };
       events.push({ type: 'MINIGAME_UPDATED', audience: { kind: 'public' }, payload: { teamId: a.teamId, won: a.won } });
     } else return { error: 'Unknown action' };
     return { state: next, events };
@@ -89,7 +93,7 @@ export const challenge: MiniGameModule<ChallengeState> = {
   },
 
   result(state) {
-    const teams = Object.entries(state.results).map(([teamId, won]) => ({ teamId, success: !!won, score: won ? state.successPot : 0 }));
+    const teams = Object.entries(state.results).map(([teamId, won]) => ({ teamId, success: !!won, score: won ? state.successPot : 0, finishedAt: state.markedAt?.[teamId] ?? null }));
     return { teams };
   },
 

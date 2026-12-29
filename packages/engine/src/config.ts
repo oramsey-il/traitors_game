@@ -160,14 +160,19 @@ export const GameConfig = z.object({
       shields: z.boolean().default(true),
       /** Everyone gets 1–2 secret missions the game checks; success earns a clue (faithful) or shield intel (traitors). */
       secretMissions: z.boolean().default(true),
+      /** After the 3rd mission the winning team names three players; that night only they can be murdered, and no shields count. */
+      shortlist: z.boolean().default(true),
     })
     .prefault({}),
+
+  /** Launch pages before every mission and round table: rules and scene, and everyone taps Ready. */
+  briefings: z.boolean().default(true),
 
   chat: ChatConfig.prefault({}),
   schedule: ScheduleConfig.prefault({}),
   miniGames: z
     .object({
-      pool: z.array(z.string()).default(['vault', 'quiz_relay', 'atlas_relay', 'history_relay', 'rare_finds']),
+      pool: z.array(z.string()).default(['vault', 'quiz_relay', 'atlas_relay', 'history_relay', 'rare_finds', 'timeline', 'year_guess']),
       /** Draw missions at random from the pool when the game starts, for replayability. */
       shuffle: z.boolean().default(true),
       teamSize: z

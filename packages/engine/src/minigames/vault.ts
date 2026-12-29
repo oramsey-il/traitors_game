@@ -5,7 +5,9 @@ import type { MiniGameModule, ModuleEvent, ViewerInfo } from './types';
 /**
  * The Vault (section 11.3.1). Each team opens a vault with an L-digit code.
  * Every member holds clues; together the true clues pin down a single code.
- * A saboteur on the team holds one subtly false clue.
+ * A saboteur on the team holds, for one of their clues, the true version and a
+ * subtly false one, and chooses which to tell the team. A failed vault never
+ * reveals its code, so nobody can work out afterwards whose clue was false.
  */
 
 export type Clue =
@@ -152,7 +154,10 @@ export function falsify(c: Clue, code: number[], others: Clue[], rng: Rng): Clue
 interface VaultClue {
   holderId: string;
   clue: Clue;
+  /** Legacy (games started before the choice): the holder's clue itself is the lie. */
   isFalse: boolean;
+  /** A saboteur's false alternative to this (true) clue; they choose which to share. */
+  alt?: Clue;
 }
 
 interface VaultTeam {
@@ -162,6 +167,8 @@ interface VaultTeam {
   attemptsLeft: number;
   solved: boolean;
   failed: boolean;
+  /** When the vault opened (or the last attempt failed): the tiebreak between equal scores. */
+  finishedAt?: string | null;
 }
 
 export interface VaultState {
@@ -178,7 +185,7 @@ export const vault: MiniGameModule<VaultState> = {
   id: 'vault',
   name: 'The Vault',
   description:
-    'Your team must crack a 4-digit code. Each of you holds clues, and together the true clues point to exactly one code. But a traitor’s clue may be a lie. You have 3 attempts; every wrong guess costs points.',
+    'Your team must crack a 4-digit code. Each of you holds private clues: read yours out in team chat, and together the true clues point to exactly one code. A traitor holds a true and a false version of one clue and chooses which to tell you. You have 3 attempts; every wrong guess costs points. If you fail, the code is never revealed.',
   tags: ['remote', 'in_person'],
   minPlayers: 2,
   maxPlayers: 20,
@@ -201,10 +208,7 @@ export const vault: MiniGameModule<VaultState> = {
         const target = pick(mine, ctx.rng);
         const others = vc.filter((c) => c !== target).map((c) => c.clue);
         const lie = falsify(target.clue, code, others, ctx.rng);
-        if (lie !== target.clue) {
-          target.clue = lie;
-          target.isFalse = true;
-        }
+        if (lie !== target.clue) target.alt = lie;
       }
       state.teams[team.id] = { code: code.join(''), clues: vc, guesses: [], attemptsLeft: state.attempts, solved: false, failed: false };
     }
@@ -219,20 +223,27 @@ export const vault: MiniGameModule<VaultState> = {
     const team = viewer ? teamOf(teams, viewer.playerId) : null;
     const vt = team ? state.teams[team.id] : undefined;
     if (!viewer || !team || !vt) {
-      return { codeLength: state.codeLength, teamId: null, myClues: [], sabotageNote: null, guesses: [], attemptsLeft: null, solved: null, failed: null, revealedCode: null, summary };
+      return { codeLength: state.codeLength, teamId: null, myClues: [], clueChoice: null, sabotageNote: null, guesses: [], attemptsLeft: null, solved: null, failed: null, revealedCode: null, summary };
     }
     const mine = vt.clues.filter((c) => c.holderId === viewer.playerId);
     const holdsLie = mine.some((c) => c.isFalse);
+    const choice = mine.find((c) => c.alt);
     return {
       codeLength: state.codeLength,
       teamId: team.id,
-      myClues: mine.map((c) => clueText(c.clue)),
-      sabotageNote: holdsLie ? `${mine.length === 1 ? 'Your clue is' : 'One of your clues is'} a lie. Steer your team towards the wrong code without being caught.` : null,
+      myClues: mine.filter((c) => !c.alt).map((c) => clueText(c.clue)),
+      clueChoice: choice?.alt ? { trueClue: clueText(choice.clue), falseClue: clueText(choice.alt) } : null,
+      sabotageNote: choice
+        ? 'You hold two versions of one clue. Tell your team whichever serves you: the false one sends them to the wrong code, but if they fail nobody will ever see the real code to check.'
+        : holdsLie
+          ? `${mine.length === 1 ? 'Your clue is' : 'One of your clues is'} a lie. Steer your team towards the wrong code without being caught.`
+          : null,
       guesses: vt.guesses.map((g) => ({ by: g.by, guess: g.guess, correct: g.correct, inPlace: g.inPlace, at: g.at })),
       attemptsLeft: vt.attemptsLeft,
       solved: vt.solved,
       failed: vt.failed,
-      revealedCode: vt.solved || vt.failed ? vt.code : null,
+      // Only an opened vault shows its code: a failed one stays secret, so false clues cannot be traced.
+      revealedCode: vt.solved ? vt.code : null,
       summary,
     };
   },
@@ -255,6 +266,7 @@ export const vault: MiniGameModule<VaultState> = {
       t.attemptsLeft -= 1;
       if (t.attemptsLeft <= 0) t.failed = true;
     }
+    if (t.solved || t.failed) t.finishedAt = ctx.now.toISOString();
     const events: ModuleEvent[] = [
       {
         type: 'MINIGAME_UPDATED',
@@ -274,7 +286,7 @@ export const vault: MiniGameModule<VaultState> = {
   result(state) {
     const teams = Object.entries(state.teams).map(([teamId, t]) => {
       const wrong = t.guesses.filter((g) => !g.correct).length;
-      return { teamId, success: t.solved, score: (t.solved ? state.successPot : 0) - wrong * state.failPenalty };
+      return { teamId, success: t.solved, score: (t.solved ? state.successPot : 0) - wrong * state.failPenalty, finishedAt: t.finishedAt ?? null };
     });
     return { teams };
   },

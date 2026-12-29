@@ -6,7 +6,7 @@
 import { type Page, chromium, devices } from '@playwright/test';
 
 const [base = 'http://localhost:3000', key = '', out = './shots'] = process.argv.slice(2);
-const MODULES = ['quiz_relay', 'atlas_relay', 'history_relay', 'rare_finds'];
+const MODULES = process.env.ONLY ? process.env.ONLY.split(',') : ['quiz_relay', 'atlas_relay', 'history_relay', 'rare_finds', 'timeline', 'year_guess'];
 const errors: string[] = [];
 const browser = await chromium.launch();
 const watch = (page: Page, label: string) => {
@@ -34,10 +34,31 @@ for (const mod of MODULES) {
   }
   await page.goto(`${base}/g/${code}`);
   await page.waitForTimeout(1500);
-  await page.screenshot({ path: `${out}/${mod}-1.png` });
+  // The launch page: tap Ready through the real UI, then the host starts it for the bots.
+  const dismiss = () => page.getByLabel('Dismiss').click({ timeout: 2500 }).catch(() => {});
+  await dismiss();
+  await page.screenshot({ path: `${out}/${mod}-0-briefing.png`, fullPage: true });
+  await page.getByRole('button', { name: 'I’m ready' }).click();
+  await page.waitForTimeout(800);
+  {
+    const s = await (await page.request.get(`${base}/api/games/${code}/state`)).json();
+    if (s.step?.phase === 'briefing') await page.request.post(`${base}/api/games/${code}/host`, { headers, data: { type: 'HostAdvance', stepIndex: s.game.stepIndex } });
+  }
+  await page.waitForTimeout(1500);
+  await dismiss();
+  await page.screenshot({ path: `${out}/${mod}-1.png`, fullPage: true });
 
   // Play one move through the real UI.
   if (mod === 'quiz_relay' || mod === 'atlas_relay' || mod === 'history_relay') await page.locator('button:has(span.font-mono)').first().click();
+  if (mod === 'timeline') {
+    for (let i = 0; i < 5; i++) await page.locator('button:has(span.rounded-full)').nth(i).click();
+    await page.getByRole('button', { name: 'Lock in this order' }).click();
+  }
+  if (mod === 'year_guess') {
+    await dismiss();
+    await page.getByPlaceholder('Year').fill('1969');
+    await page.getByPlaceholder('Year').press('Enter');
+  }
   if (mod === 'rare_finds') {
     await page.getByLabel('Your answer').fill('France');
     await page.getByRole('button', { name: /Send|Change/ }).click();
@@ -77,6 +98,16 @@ for (const mod of MODULES) {
     await page.getByRole('button', { name: 'Host controls' }).click();
     await page.waitForTimeout(500);
     await page.screenshot({ path: `${out}/host-speed.png` });
+    // On to the round table's launch page.
+    for (let i = 0; i < 10; i++) {
+      const s = await (await page.request.get(`${base}/api/games/${code}/state`)).json();
+      if (s.step?.kind === 'ROUNDTABLE') break;
+      await page.request.post(`${base}/api/games/${code}/host`, { headers, data: { type: 'HostAdvance', stepIndex: s.game.stepIndex } });
+    }
+    await page.goto(`${base}/g/${code}`);
+    await page.waitForTimeout(1500);
+    await dismiss();
+    await page.screenshot({ path: `${out}/roundtable-briefing.png`, fullPage: true });
   }
   await ctx.close();
 }

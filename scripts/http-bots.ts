@@ -137,6 +137,21 @@ while (Date.now() - t0 < limitMs) {
     if (me.pendingOffer) await c.req(`/api/games/${code}/action`, { type: 'RespondRecruitOffer', offerId: me.pendingOffer.id, accept: Math.random() < 0.5 });
     if (!step) continue;
     if ('acked' in step && !step.acked) await c.req(`/api/games/${code}/action`, { type: 'Ack', stepIndex: s.game.stepIndex });
+    // Launch pages: most players tap Ready; the host sometimes starts without the stragglers.
+    if ('briefing' in step && step.briefing && !step.briefing.iAmReady && step.briefing.requiredIds.includes(me.id) && Math.random() < 0.7)
+      await c.req(`/api/games/${code}/action`, { type: 'Ack', stepIndex: s.game.stepIndex });
+    // The shortlist: picks are visible only to the choosing team.
+    const sl = s.shortlist;
+    if (sl && !sl.memberIds.includes(me.id) && sl.picks) fail('shortlist picks shown outside the team');
+    if (sl?.canPick && sl.picks) {
+      const alive = s.players.filter((p) => p.publicStatus === 'alive').map((p) => p.id);
+      const lead = Object.entries(sl.picks).find(([id, x]) => id !== me.id && x.length === Math.min(3, alive.length))?.[1];
+      const mine = sl.picks[me.id] ?? [];
+      const want = lead ?? (mine.length ? null : [...alive].sort(() => Math.random() - 0.5).slice(0, 3));
+      if (want && [...want].sort().join() !== [...mine].sort().join()) await c.req(`/api/games/${code}/action`, { type: 'SubmitShortlist', targetIds: want });
+    }
+    if (step.kind === 'NIGHT' && s.lair?.night?.shortlistOnly && sl?.names && s.lair.night.murderTargets.some((id) => !sl.names!.includes(id)) && s.lair.night.murderTargets.some((id) => sl.names!.includes(id)))
+      fail('shortlist night offers an off-list murder target');
     if (step.kind === 'ROUNDTABLE' && step.phase === 'voting' && me.publicStatus === 'alive' && !step.myVote) {
       const r = step.rounds.at(-1)!;
       const targets = s.players.filter((p) => p.publicStatus === 'alive' && p.id !== me.id && (!r.allowedTargets || r.allowedTargets.includes(p.id)));
@@ -154,12 +169,14 @@ while (Date.now() - t0 < limitMs) {
     }
     if (step.kind === 'ENDGAME_DECISION' && step.phase === 'voting' && me.publicStatus === 'alive' && !step.myChoice)
       await c.req(`/api/games/${code}/action`, { type: 'CastEndgameVote', choice: Math.random() < 0.8 ? 'END' : 'CONTINUE' });
-    if (step.kind === 'MINIGAME' && step.status === 'active' && Math.random() < 0.5) {
+    if (step.kind === 'MINIGAME' && step.status === 'active' && step.view && Math.random() < 0.5) {
       const act = (action: unknown) => c.req(`/api/games/${code}/action`, { type: 'MiniGameAction', action });
       const v = step.view as Record<string, any>;
       if (step.module === 'vault' && v.attemptsLeft && !v.solved) await act({ type: 'guess', code: String(Math.floor(Math.random() * 10000)).padStart(4, '0') });
       if ((step.module === 'quiz_relay' || step.module === 'atlas_relay' || step.module === 'history_relay') && v.current && v.current.myAnswer === null) await act({ type: 'answer', option: Math.floor(Math.random() * 4) });
       if (step.module === 'rare_finds' && v.current && !v.current.myAnswer) await act({ type: 'answer', text: pick(['France', 'Spain', 'Mars', 'Red', 'Paris']) });
+      if (step.module === 'timeline' && v.current && !v.current.myOrder) await act({ type: 'order', order: [...v.current.events.map((e: { id: string }) => e.id)].sort(() => Math.random() - 0.5) });
+      if (step.module === 'year_guess' && v.current && v.current.myGuess === null) await act({ type: 'guess', year: 1800 + Math.floor(Math.random() * 220) });
     }
     if (Math.random() < 0.1) await c.req(`/api/games/${code}/chat/public`, { body: `hello from ${me.name}` });
   }
@@ -184,6 +201,11 @@ st = (await host.req(`/api/games/${code}/state`)).data as ViewerState;
 if (st.game.status !== 'finished') fail(`not finished after ${rounds} rounds (step ${st.game.stepIndex}/${st.game.steps.length} ${st.step?.kind} ${st.step && 'phase' in st.step ? st.step.phase : ''}, ${st.game.aliveCount} alive)`);
 const replay = await host.req(`/api/games/${code}/replay`);
 if (replay.status !== 200) fail('replay unavailable');
+{
+  const types = (replay.data.events as Array<{ type: string; payload?: Record<string, unknown> }>).map((e) => e.type);
+  const count = (t: string) => types.filter((x) => x === t).length;
+  console.log(`briefings ended: ${count('BRIEFING_ENDED')}; shortlist started/set: ${count('SHORTLIST_STARTED')}/${count('SHORTLIST_SET')}; shields: ${count('SHIELD_AWARDED')}`);
+}
 for (const bad of ['VOTE_CAST', 'MURDER_RESOLVED', 'ENDGAME_VOTE_CAST', 'RECRUIT_RESPONDED']) if (sseTypes.has(bad)) fail(`SSE delivered ${bad} to a player`);
 const missionCounts = await Promise.all(players.map(async (c) => ((await c.req(`/api/games/${code}/state`)).data as ViewerState).secretMissions?.length ?? 0));
 if (missionCounts.some((n) => n < 1 || n > 2)) fail(`secret missions per player out of range: ${missionCounts.join(',')}`);

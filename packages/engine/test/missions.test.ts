@@ -130,25 +130,27 @@ describe.each(NEW)('%s', (id) => {
   });
 });
 
-describe('quiz jam', () => {
+describe('quiz: hidden picks and the traitor insight', () => {
   const mod = MINIGAMES.quiz_relay!;
-  it('looks like a real pick, does not count, and only a saboteur can use it once', () => {
+  it("never shows teammates' answers, only how many have answered; a traitor sees one correct answer", () => {
     const rng = seededRng(1);
     const now = new Date();
     let state = mod.setup({ participants, teams, rng, now, oneDay: true, usedContent: [] });
     const ctx = { now, rng, teams };
-    expect('error' in mod.handleAction(state, byId.get('f1')!, { type: 'jam', option: 1 }, ctx)).toBe(true);
-    const jam = mod.handleAction(state, byId.get('t1')!, { type: 'jam', option: 2 }, ctx);
-    if ('error' in jam) throw new Error(jam.error);
-    const ans = mod.handleAction(state, byId.get('f1')!, { type: 'answer', option: 2 }, ctx);
-    if ('error' in ans) throw new Error(ans.error);
-    // Identical event shape for a jam and a real answer.
-    expect(jam.events.map((e) => [e.type, e.audience.kind, Object.keys(e.payload).sort()])).toEqual(
-      ans.events.map((e) => [e.type, e.audience.kind, Object.keys(e.payload).sort()]),
-    );
-    state = jam.state;
-    expect((mod.playerView(state, byId.get('f1')!, teams) as { current: { picks: number[] } }).current.picks).toEqual([2]);
     expect('error' in mod.handleAction(state, byId.get('t1')!, { type: 'jam', option: 1 }, ctx)).toBe(true);
+    const ans = mod.handleAction(state, byId.get('t1')!, { type: 'answer', option: 2 }, ctx);
+    if ('error' in ans) throw new Error(ans.error);
+    expect(JSON.stringify(ans.events)).not.toContain('"option"');
+    state = ans.state;
+    const fView = mod.playerView(state, byId.get('f1')!, teams) as { current: Record<string, unknown> };
+    expect(fView.current.answered).toBe(1);
+    expect('picks' in fView.current).toBe(false);
+    expect(fView.current.insight).toBeNull();
+    // Over all questions, the traitor is shown the correct answer exactly once; the faithful never.
+    const t = (state as { teams: Record<string, { memberIds: string[]; insights?: Record<string, number> }> }).teams;
+    const team = Object.values(t).find((x) => x.memberIds.includes('t1'))!;
+    expect(typeof team.insights?.t1).toBe('number');
+    expect(team.insights?.f1).toBeUndefined();
   });
 });
 

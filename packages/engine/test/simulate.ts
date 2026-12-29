@@ -110,7 +110,13 @@ export function perturb(s: GameState, viewerId: string | null, rng: Rng): GameSt
   // 6. Mission secrets (hands, private answers, jams, other teams' live state).
   if (p.minigame) {
     const mod = getModule(p.minigame.module);
-    if (mod.perturb) p.minigame.state = mod.perturb(p.minigame.state, viewerId, rng, p.minigame.teams);
+    if (mod.perturb && p.minigame.state != null) p.minigame.state = mod.perturb(p.minigame.state, viewerId, rng, p.minigame.teams);
+  }
+
+  // 7. The shortlist team's picks are visible only to that team.
+  if (p.shortlist && !(viewerId && p.shortlist.memberIds.includes(viewerId))) {
+    const alive = p.players.filter(isAlive).map((x) => x.id);
+    p.shortlist.picks = Object.fromEntries(p.shortlist.memberIds.map((id) => [id, alive.filter(() => rng.int(3) === 0).slice(0, 3)]));
   }
   return p;
 }

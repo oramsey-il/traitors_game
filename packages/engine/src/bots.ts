@@ -1,5 +1,5 @@
 import type { Command } from './engine';
-import { miniGameViewerInfo } from './engine';
+import { miniGameViewerInfo, murderTargets } from './engine';
 import { getModule } from './minigames/registry';
 import { type Rng, pick } from './rng';
 import { type GameState, aliveFaithfulIds, aliveTraitorIds, alivePlayers, currentStep, inGame, isAlive, player, roleOf } from './state';
@@ -18,6 +18,29 @@ export function botCommand(s: GameState, botId: string, rng: Rng): Command | nul
 
   const offer = s.offers.find((o) => o.targetId === botId && o.status === 'pending' && o.expiresAt);
   if (offer && isAlive(me)) return { type: 'RespondRecruitOffer', actorId: botId, offerId: offer.id, accept: rng.int(2) === 0 };
+
+  const sl = s.shortlist;
+  if (sl && sl.status === 'choosing' && sl.memberIds.includes(botId) && isAlive(me)) {
+    const need = Math.min(3, alivePlayers(s).length);
+    const mine = sl.picks[botId] ?? [];
+    const others = sl.memberIds.filter((id) => id !== botId && (sl.picks[id]?.length ?? 0) === need);
+    const lead = others.find((id) => !player(s, id)?.isBot) ?? others[0];
+    const key = (x: string[]) => [...x].sort().join(',');
+    if (lead && key(sl.picks[lead]!) !== key(mine)) return { type: 'SubmitShortlist', actorId: botId, targetIds: [...sl.picks[lead]!] };
+    if (!lead && mine.length === 0) {
+      let pool = alivePlayers(s).map((p) => p.id).filter((id) => id !== botId);
+      if (traitor) pool = pool.filter((id) => roleOf(s, id) !== 'traitor');
+      const picks: string[] = [];
+      while (picks.length < need && pool.length) picks.push(pool.splice(rng.int(pool.length), 1)[0]!);
+      if (picks.length) return { type: 'SubmitShortlist', actorId: botId, targetIds: picks };
+    }
+  }
+
+  const briefing = (st.kind === 'MINIGAME' && s.minigame?.phase === 'briefing') || (st.kind === 'ROUNDTABLE' && s.roundtable?.phase === 'briefing');
+  if (briefing) {
+    const acks = s.acks[String(st.idx)] ?? [];
+    return acks.includes(botId) ? null : { type: 'Ack', actorId: botId, stepIndex: st.idx };
+  }
 
   switch (st.kind) {
     case 'INTRO':
@@ -41,7 +64,7 @@ export function botCommand(s: GameState, botId: string, rng: Rng): Command | nul
     }
     case 'NIGHT': {
       if (!traitor || !isAlive(me) || !s.night) return null;
-      const faithful = aliveFaithfulIds(s);
+      const faithful = murderTargets(s);
       if (faithful.length === 0) return null;
       const partners = aliveTraitorIds(s).filter((id) => id !== botId);
       for (const kind of ['murder', 'recruit'] as const) {

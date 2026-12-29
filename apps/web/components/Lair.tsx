@@ -19,7 +19,8 @@ export function Lair({ s, g }: { s: ViewerState; g: GameHook }) {
 
   const picker = (kind: 'murder' | 'recruit') => {
     if (!night) return null;
-    const targets = s.players.filter((p) => night.murderTargets.includes(p.id));
+    // Recruits can be any living Faithful; murders may be narrowed to tonight's shortlist.
+    const targets = s.players.filter((p) => (kind === 'murder' ? night.murderTargets.includes(p.id) : p.publicStatus === 'alive' && !lair.traitorIds.includes(p.id)));
     // Show every traitor's current pick on each target.
     const all: Record<string, React.ReactNode> = {};
     for (const p of targets) {
@@ -74,7 +75,15 @@ export function Lair({ s, g }: { s: ViewerState; g: GameHook }) {
       ) : null}
       {night ? (
         <Card className="border-traitor/40">
-          <Title sub="Pick together. Tap again to clear your pick. Nothing happens until the night ends.">Tonight’s murder</Title>
+          <Title
+            sub={
+              night.shortlistOnly
+                ? 'Tonight you may only murder someone on the shortlist, and shields don’t count. Pick together; tap again to clear.'
+                : 'Pick together. Tap again to clear your pick. Nothing happens until the night ends.'
+            }
+          >
+            Tonight’s murder
+          </Title>
           {picker('murder')}
         </Card>
       ) : null}

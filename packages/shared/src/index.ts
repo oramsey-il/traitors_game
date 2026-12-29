@@ -64,6 +64,10 @@ export const EVENT_TYPES = {
   SHIELD_GRANTED: 'players',
   MURDER_BLOCKED: 'role',
   ACK_PROGRESS: 'public',
+  BRIEFING_ENDED: 'public',
+  SHORTLIST_STARTED: 'public',
+  SHORTLIST_PICK: 'players',
+  SHORTLIST_SET: 'public',
   CHAT_MESSAGE: 'any',
   CHAT_REACTION: 'any',
   VOTING_OPENED: 'public',
@@ -178,9 +182,27 @@ export interface VoteRoundView {
   tiedIds: string[] | null;
 }
 
+/** Who has tapped Ready on a launch page. */
+export interface BriefingView {
+  readyIds: string[];
+  requiredIds: string[];
+  iAmReady: boolean;
+  /** Scheduled games: the briefing ends by itself at this time. */
+  endsAt: string | null;
+}
+
 export interface RoundtableView {
   kind: 'ROUNDTABLE';
-  phase: 'debate' | 'voting' | 'awaiting_reveal' | 'revealing' | 'done';
+  phase: 'briefing' | 'debate' | 'voting' | 'awaiting_reveal' | 'revealing' | 'done';
+  briefing: BriefingView | null;
+  /** 1 for the first round table of the game, and so on. */
+  ordinal: number;
+  /** No further round table is planned before the endgame decision or finale. */
+  isFinal: boolean;
+  /** The endgame decision follows this round table. */
+  endgameNext: boolean;
+  /** How many times the players have already voted to continue at the endgame. */
+  continued: number;
   votingOpensAt: string | null;
   eligibleVoterIds: string[];
   currentRound: number;
@@ -209,9 +231,21 @@ export interface MiniGameStepView {
   teams: Array<{ id: string; name: string; memberIds: string[] }>;
   myTeamId: string | null;
   status: 'active' | 'done';
+  phase: 'briefing' | 'live';
+  briefing: BriefingView | null;
+  /** 1 for the first mission of the game, and so on. */
+  ordinal: number;
+  /** What winning this mission earns: a shield, the murder shortlist, or nothing (advantages off). */
+  prize: 'shield' | 'shortlist' | 'none';
+  /** null while the briefing is up. */
   view: unknown;
   /** winnerTeamId: the best successful team; one random living member got a secret shield. */
-  result: { teams: Array<{ teamId: string; success: boolean; score: number }>; winnerTeamId: string | null } | null;
+  result: {
+    teams: Array<{ teamId: string; success: boolean; score: number; finishedAt: string | null }>;
+    winnerTeamId: string | null;
+    /** Teams tied on score: the one that finished first won ('time'), or it was drawn ('random'). */
+    tiebreak: { tiedIds: string[]; by: 'time' | 'random' } | null;
+  } | null;
 }
 
 export interface EndgameView {
@@ -229,6 +263,20 @@ export interface FinaleView {
 
 export type StepView = AckStepView | RoundtableView | NightView | MorningView | MiniGameStepView | EndgameView | FinaleView;
 
+export interface ShortlistView {
+  teamId: string;
+  teamName: string;
+  memberIds: string[];
+  status: 'choosing' | 'set' | 'used';
+  names: string[] | null;
+  method: 'agreed' | 'fallback' | null;
+  /** True when this shortlist binds the current night. */
+  activeTonight: boolean;
+  /** Choosing team members only: everyone's current picks. */
+  picks: Record<string, string[]> | null;
+  canPick: boolean;
+}
+
 export interface LairView {
   traitorIds: string[];
   canAct: boolean;
@@ -236,6 +284,8 @@ export interface LairView {
     stepIndex: number;
     recruitEnabled: boolean;
     murderTargets: string[];
+    /** Tonight only shortlisted players can be murdered, and shields don't count. */
+    shortlistOnly: boolean;
     picks: { murder: Record<string, string | null>; recruit: Record<string, string | null> };
     consensus: { murder: string | null; recruit: string | null };
   };
@@ -338,6 +388,8 @@ export interface ViewerState {
   secretMissions: SecretMissionView[] | null;
   /** I hold a shield against tonight's murder (only I can see this). */
   myShield: boolean;
+  /** The murder shortlist, once a mission has started it. Picks are shown only to the choosing team. */
+  shortlist: ShortlistView | null;
   traitors: string[] | null;
   channels: ChannelView[];
   outcome: OutcomeView | null;
@@ -367,6 +419,7 @@ export const PlayerActionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('RespondRecruitOffer'), offerId: z.string(), accept: z.boolean() }),
   z.object({ type: z.literal('CastEndgameVote'), choice: z.enum(['END', 'CONTINUE']) }),
   z.object({ type: z.literal('MiniGameAction'), action: z.unknown() }),
+  z.object({ type: z.literal('SubmitShortlist'), targetIds: z.array(z.string().max(64)).max(3) }),
 ]);
 export type PlayerAction = z.infer<typeof PlayerActionSchema>;
 

@@ -1,5 +1,7 @@
 import type {
+  BriefingView,
   LairView,
+  ShortlistView,
   OutcomeView,
   PublicPlayer,
   PublicStepSummary,
@@ -10,7 +12,17 @@ import type {
   VoteRoundView,
 } from '@traitors/shared';
 import { channelsFor } from './chat';
-import { advanceLabel, miniGameViewerInfo, previewPlan, unanimousPick } from './engine';
+import {
+  advanceLabel,
+  briefingRequired,
+  inBriefing,
+  isShortlistMission,
+  miniGameViewerInfo,
+  murderTargets,
+  previewPlan,
+  shortlistTonight,
+  unanimousPick,
+} from './engine';
 import { getModule } from './minigames/registry';
 import {
   type GameState,
@@ -136,6 +148,7 @@ export function project(
           .map((t) => ({ id: t.id, text: t.text, status: t.status, checkAt: t.checkAt, reward: t.reward }))
       : null,
     myShield: !!meVisible && (s.shields ?? []).some((x) => x.playerId === meVisible.id),
+    shortlist: shortlistView(s, meVisible ?? null),
     traitors: traitorIds,
     channels: meVisible ? channelsFor(s, meVisible.id) : [],
     outcome: finished ? outcomeView(s, opts.verifyCommitment) : null,
@@ -172,9 +185,15 @@ function stepView(s: GameState, me: PlayerState | null): StepView | null {
           tiedIds: resolved && r.tied ? [...r.tied] : null,
         };
       });
+      const later = s.steps.slice(st.idx + 1);
       return {
         kind: 'ROUNDTABLE',
         phase: rt.phase,
+        briefing: briefingView(s, me, rt.briefingEndsAt ?? null),
+        ordinal: s.steps.filter((x) => x.kind === 'ROUNDTABLE' && x.idx <= st.idx).length,
+        isFinal: !later.some((x) => x.kind === 'ROUNDTABLE'),
+        endgameNext: later[0]?.kind === 'ENDGAME_DECISION',
+        continued: s.extraLoops,
         votingOpensAt: rt.votingOpensAt,
         eligibleVoterIds: eligibleVoterIds(s),
         currentRound: last.round,
@@ -205,8 +224,18 @@ function stepView(s: GameState, me: PlayerState | null): StepView | null {
         teams: mg.teams.map((t) => ({ id: t.id, name: t.name, memberIds: [...t.memberIds] })),
         myTeamId: myTeam?.id ?? null,
         status: mg.status,
-        view: mod.playerView(mg.state, vi, mg.teams),
-        result: mg.result ? { teams: mg.result.teams.map((t) => ({ ...t })), winnerTeamId: mg.result.winnerTeamId ?? null } : null,
+        phase: mg.phase === 'briefing' ? 'briefing' : 'live',
+        briefing: briefingView(s, me, mg.briefingEndsAt ?? null),
+        ordinal: s.steps.filter((x) => x.kind === 'MINIGAME' && x.idx <= st.idx).length,
+        prize: isShortlistMission(s, st.idx) ? 'shortlist' : (s.config as { advantages?: { shields?: boolean } }).advantages?.shields === false ? 'none' : 'shield',
+        view: mg.phase === 'briefing' ? null : mod.playerView(mg.state, vi, mg.teams),
+        result: mg.result
+          ? {
+              teams: mg.result.teams.map((t) => ({ teamId: t.teamId, success: t.success, score: t.score, finishedAt: t.finishedAt ?? null })),
+              winnerTeamId: mg.result.winnerTeamId ?? null,
+              tiebreak: mg.result.tiebreak ? { tiedIds: [...mg.result.tiebreak.tiedIds], by: mg.result.tiebreak.by } : null,
+            }
+          : null,
       };
     }
     case 'ENDGAME_DECISION': {
@@ -226,6 +255,30 @@ function stepView(s: GameState, me: PlayerState | null): StepView | null {
   }
 }
 
+function briefingView(s: GameState, me: PlayerState | null, endsAt: string | null): BriefingView | null {
+  if (!inBriefing(s)) return null;
+  const ready = s.acks[String(s.stepIndex)] ?? [];
+  const required = briefingRequired(s);
+  return { readyIds: ready.filter((id) => required.includes(id)), requiredIds: required, iAmReady: !!me && ready.includes(me.id), endsAt };
+}
+
+function shortlistView(s: GameState, me: PlayerState | null): ShortlistView | null {
+  const sl = s.shortlist;
+  if (!sl) return null;
+  const member = !!me && sl.memberIds.includes(me.id);
+  return {
+    teamId: sl.teamId,
+    teamName: sl.teamName,
+    memberIds: [...sl.memberIds],
+    status: sl.status,
+    names: sl.names ? [...sl.names] : null,
+    method: sl.method,
+    activeTonight: shortlistTonight(s),
+    picks: member ? Object.fromEntries(Object.entries(sl.picks).map(([k, v]) => [k, [...v]])) : null,
+    canPick: member && sl.status === 'choosing' && isAlive(me!) && s.status === 'running',
+  };
+}
+
 function lairView(s: GameState, me: PlayerState, traitorIds: string[]): LairView {
   const st = currentStep(s);
   const night = st?.kind === 'NIGHT' && s.night && s.night.stepIdx === st.idx ? s.night : null;
@@ -239,7 +292,8 @@ function lairView(s: GameState, me: PlayerState, traitorIds: string[]): LairView
       ? {
           stepIndex: night.stepIdx,
           recruitEnabled: night.recruitEnabled,
-          murderTargets: aliveFaithfulIds(s),
+          murderTargets: murderTargets(s),
+          shortlistOnly: shortlistTonight(s),
           picks: { murder: only(night.picks.murder), recruit: only(night.picks.recruit) },
           consensus: {
             murder: unanimousPick(alive, night.picks.murder),
@@ -287,7 +341,7 @@ function hostView(s: GameState) {
     pending: s.status === 'lobby' ? s.players.filter((p) => p.status === 'pending').map((p) => ({ id: p.id, name: p.name })) : [],
     advanceLabel: advanceLabel(s),
     canStartReveal: st?.kind === 'ROUNDTABLE' && s.roundtable?.phase === 'awaiting_reveal' && s.status === 'running',
-    ackCount: st && ackSteps.includes(st.kind) ? (s.acks[String(st.idx)] ?? []).length : null,
+    ackCount: st && ackSteps.includes(st.kind) ? (s.acks[String(st.idx)] ?? []).length : inBriefing(s) ? (s.acks[String(s.stepIndex)] ?? []).filter((id) => briefingRequired(s).includes(id)).length : null,
     scheduleMode: s.config.rehearsal.enabled ? ('relative' as const) : s.config.schedule.mode,
   };
 }

@@ -31,6 +31,10 @@ export function channelsFor(s: GameState, playerId: string): ChannelView[] {
     const team = mg.teams.find((t) => t.memberIds.includes(p.id));
     if (team) out.push({ id: `team:${team.id}`, kind: 'team', name: `Team ${team.name}`, canWrite: true, locked: false });
   }
+  // The team choosing the murder shortlist keeps its chat until the names are settled.
+  const sl = s.shortlist;
+  if (sl && !finished && sl.status === 'choosing' && sl.memberIds.includes(p.id) && !out.some((c) => c.id === `team:${sl.teamId}`))
+    out.push({ id: `team:${sl.teamId}`, kind: 'team', name: `Team ${sl.teamName} (shortlist)`, canWrite: p.status === 'alive', locked: false });
   return out;
 }
 

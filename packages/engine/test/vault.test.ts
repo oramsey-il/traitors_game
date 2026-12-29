@@ -46,15 +46,20 @@ describe('vault module', () => {
     { playerId: 'f4', name: 'F4', role: 'faithful' as const, isGhost: false, canSabotage: false },
   ];
 
-  it('gives the saboteur a lie and tells only them', () => {
+  it('gives the saboteur a true and a false clue to choose from, and tells only them', () => {
     const state = vault.setup({ participants, teams, rng: seededRng(4), now: new Date(), oneDay: true, usedContent: [] });
-    const lies = state.teams.tA!.clues.filter((c) => c.isFalse);
-    expect(lies.map((c) => c.holderId)).toEqual(['t1']);
-    expect(state.teams.tB!.clues.some((c) => c.isFalse)).toBe(false);
-    const tView = vault.playerView(state, participants[1]!, teams) as { sabotageNote: string | null };
+    const choices = state.teams.tA!.clues.filter((c) => c.alt);
+    expect(choices.map((c) => c.holderId)).toEqual(['t1']);
+    expect(state.teams.tA!.clues.some((c) => c.isFalse)).toBe(false);
+    expect(state.teams.tB!.clues.some((c) => c.isFalse || c.alt)).toBe(false);
+    const tView = vault.playerView(state, participants[1]!, teams) as { sabotageNote: string | null; clueChoice: { trueClue: string; falseClue: string } | null };
     const fView = vault.playerView(state, participants[0]!, teams) as Record<string, unknown>;
     expect(tView.sabotageNote).toBeTruthy();
+    expect(tView.clueChoice?.trueClue).toBeTruthy();
+    expect(tView.clueChoice?.falseClue).toBeTruthy();
+    expect(tView.clueChoice!.trueClue).not.toBe(tView.clueChoice!.falseClue);
     expect(fView.sabotageNote).toBeNull();
+    expect(fView.clueChoice).toBeNull();
     // Same shape for traitor and faithful
     expect(Object.keys(fView).sort()).toEqual(Object.keys(tView).sort());
     // A faithful view never contains the code, other holders' clues, or falsity flags
@@ -62,6 +67,23 @@ describe('vault module', () => {
     expect(json).not.toContain(state.teams.tA!.code);
     expect(json).not.toContain('isFalse');
     for (const c of state.teams.tA!.clues.filter((c) => c.holderId !== 'f1')) expect(json).not.toContain(JSON.stringify(c.clue));
+  });
+
+  it('never reveals the code to a team that failed', () => {
+    let state = vault.setup({ participants, teams, rng: seededRng(5), now: new Date(), oneDay: true, usedContent: [] });
+    const ctx = { now: new Date(), rng: seededRng(1), teams };
+    const code = state.teams.tA!.code;
+    const wrongs = ['0000', '1111', '2222', '3333'].filter((c) => c.slice(0, code.length) !== code).map((c) => c.slice(0, code.length));
+    for (let i = 0; i < 3; i++) {
+      const r = vault.handleAction(state, participants[0]!, { type: 'guess', code: wrongs[i]! }, ctx);
+      if ('error' in r) throw new Error(r.error);
+      state = r.state;
+    }
+    expect(state.teams.tA!.failed).toBe(true);
+    for (const p of participants) {
+      const v = vault.playerView(state, p, teams) as { revealedCode: string | null };
+      expect(v.revealedCode).toBeNull();
+    }
   });
 
   it('guesses: right code solves, wrong codes use attempts and cost the pot', () => {

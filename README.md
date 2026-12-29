@@ -4,22 +4,28 @@ A mobile-first web app for playing a *Traitors*-style social deduction game with
 
 **Status (23 Dec 2026):** M0–M4 are built. A complete game is playable on phones: lobby, roles, five missions drawn at random, chat with reactions/replies/mentions/typing, round table with tie revote, nights, recruitment, the endgame, finale and replay, plus a table screen, sounds, host clock speed-up, PWA install and web push. M3 adds room buzzes, an in-person challenge, the live plan editor, cover mode and the Diary. There are no coins: winning a mission earns a secret shield, and game-checked secret missions earn clues (see "Shields and secret missions"). M4 hardens it for the real game: restart recovery, backups, rematch, admin clean-up, request limits, device sign-out and a 20-player soak test (see "Running the real game").
 
+**Update (29 Dec 2026), after the first real game:** launch pages with a Ready-up before every mission and round table, a distinct spoken-style opener for each round table, the murder shortlist, a finish-time tiebreak, two new missions (Timeline and Year Guess), harder question banks, Vault codes no longer revealed on failure, traitors choosing between a true and a false Vault clue, and quiz picks hidden from teammates. See "Launch pages" and "The murder shortlist".
+
 ## Missions
 
 Each game draws its missions at random from the pool ticked in the lobby (never the same one twice in a row), and each mission draws fresh questions, avoiding any already used in that game. Upcoming missions stay hidden until they start.
 
 | Mission | What happens | How a traitor sabotages |
 |---|---|---|
-| The Vault | Crack a 4-digit code from everyone's clues | Holds one false clue; wastes guesses |
-| Trivia Relay | General-knowledge quiz; team answer is the most popular pick | One fake "teammate picked C" hint per mission |
-| Atlas Relay | Same, geography questions | Same |
-| Rare Finds | Name things that fit a prompt; rarer answers score more, each counts once per team | Doubles up or gives a near-miss |
-| History Relay | Same, history questions (123 in the bank) | Same |
+| The Vault | Crack a 4-digit code from everyone's clues. A failed team is never shown the code, so a lie can't be traced afterwards | Is offered one true and one false clue and chooses which to share; wastes guesses |
+| Trivia Relay | General-knowledge quiz (160 questions); team answer is the most popular pick. Nobody sees teammates' picks, only how many have answered, so the team talks in chat | Privately shown the correct answer to one question, to steer the chat convincingly |
+| Atlas Relay | Same, geography (140 questions) | Same |
+| History Relay | Same, history (150 questions) | Same |
+| Rare Finds | Name things that fit a prompt; rarer answers score more, each counts once per team (45 harder prompts) | Doubles up or gives a near-miss |
+| Timeline | Five historical events per round; each member orders them privately and the team order is the average. 2 points per event in the right place | Privately knows the year of one event |
+| Year Guess | Guess the year of an event; the team answer is the median guess. Spot on 10, within 2 years 7, 5 years 5, 10 years 3, 25 years 1 | Privately knows the year of one event |
 | In-person Challenge | A physical team challenge in the room (10 cards, e.g. Human Knot). The host starts a countdown on every phone and the table screen, then marks each team Won or Lost | A private note tells each traitor to fumble without being seen |
 
 The in-person challenge is not in the default pool. Tick it in the lobby, or switch a mission to it from **Host controls → Edit plan**.
 
-Question banks are in `packages/engine/src/content/` (300 quiz questions, 140 of them geography; 60 rare-answer prompts). Add more in the same format; `pnpm test` checks them.
+Question banks are in `packages/engine/src/content/`: `trivia.ts`, `geography.ts`, `history2.ts`, `rare2.ts` and `dated.ts` (260 dated events shared by Timeline and Year Guess). The older, easier banks (`quiz.ts`, `history.ts`, `rare.ts`) are kept only so games already in progress still resolve; new games draw from the harder ones. Add more in the same format; `pnpm test` checks them.
+
+If teams tie on points, the team that finished first wins; if they finished at the same moment it's drawn at random. The result card says which.
 
 ## Run it locally
 
@@ -44,6 +50,25 @@ Both can be switched off in the lobby settings.
 - **Shields:** when a mission ends, the best-scoring team that succeeded wins (a tie is drawn at random). One random *living* member of that team gets a secret 🛡️ shield, seen only in their Diary. If the traitors all pick that player that night, nobody dies. The morning says nothing more than "nobody was murdered" (which can also mean the traitors did not agree). Only the traitors are told their target was shielded; the holder is not. Every shield expires when the next night is over.
 - **Secret missions:** everyone alive gets one when the first mission starts, so having one proves nothing. About half the players get a second one at a later mission; nobody gets more than two. The game checks each one by itself, either when that mission ends ("make sure your team wins this mission") or at the next round table ("vote to banish X", "get at least N people to vote for X", "make sure nobody votes for X", "vote for the same person as X", "get no more than one vote against you"). You must still be alive when it is checked.
 - **Rewards:** a Faithful who succeeds gets a true clue about a living traitor: how one traitor voted at the round table, which team one traitor was on in the last mission, or "at least one of A, B and C is a traitor". A traitor who succeeds learns who holds a shield (or that nobody does).
+
+## Launch pages
+
+Before every mission and every round table each phone shows a launch page, and everyone taps Ready. It starts by itself when every required player is ready (mission team members, or living voters), or when the host presses **Start now** in Host controls. A player marked inactive isn't waited for. In one-evening games the step's timer only starts when the launch page ends. In multi-day games the launch page ends by itself after 30 minutes, or before the next deadline.
+
+- **Mission:** the rules, your team and teammates, a link to team chat, what's at stake (shield or shortlist), the tiebreak rule, and a reminder if you hold a secret mission.
+- **Round table:** a different opener for round tables 1 to 5, a generic one after that, a special final one, and another for when the players have voted to continue. All are original text. It also gives the tally so far (murdered, traitors caught, Faithful wrongly banished), how voting and ties work, and before the endgame what ending and continuing mean.
+
+Switch them off in the lobby settings ("Launch pages"). Games started before this update carry on without them.
+
+## The murder shortlist
+
+Once a game, the winning team of the 3rd mission gets no shield. Instead its living members agree three names in their team chat (which stays open for them until the names are settled) and each submits the same three. The names are announced to everyone. That night the traitors can only murder one of those three, and shields don't count. If none of the three is Faithful, the traitors can pick anyone.
+
+- In a short game with fewer than three missions before the final night (a 6-player evening has two), the last mission before the final night is the shortlist mission.
+- If no team reaches the mission's target, the highest-scoring team chooses anyway.
+- If the team hasn't agreed by nightfall, the three most-picked names are used. Empty places are filled at random from all living players, never by role.
+
+Switch it off in the lobby settings. Games started before this update don't have it.
 
 ## In the room (M3)
 

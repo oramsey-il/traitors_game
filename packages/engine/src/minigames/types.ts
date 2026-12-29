@@ -39,7 +39,8 @@ export interface TickCtx {
 }
 
 export interface MiniGameResult {
-  teams: Array<{ teamId: string; success: boolean; score: number }>;
+  /** finishedAt: when the team completed the mission (null = did not finish); breaks ties on score. */
+  teams: Array<{ teamId: string; success: boolean; score: number; finishedAt?: string | null }>;
 }
 
 export type ModuleEvent = Omit<EngineEvent, 'audience'> & { audience: EngineEvent['audience'] };

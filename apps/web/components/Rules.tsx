@@ -12,9 +12,14 @@ export function RulesText({ s }: { s: ViewerState }) {
         other. The Faithful know nothing.
       </p>
       <p>
-        <b className="text-gold">Missions.</b> Teams compete in missions. The best team that succeeds wins, and one of its living members, chosen at random, gets a secret 🛡️
-        shield: if the traitors pick them that night, they survive. Nobody else is told who has it, and the morning just says nobody died. A traitor on your team may
-        quietly sabotage, and their clues may lie.
+        <b className="text-gold">Missions.</b> Before each mission there’s a briefing with the rules and your team; everyone taps Ready. Teams compete, and the best team that
+        succeeds wins (a tie on points goes to the team that finished first). One of the winners’ living members, chosen at random, gets a secret 🛡️ shield: if the traitors
+        pick them that night, they survive. Nobody else is told who has it, and the morning just says nobody died. You can’t see what teammates pick, so talk in team
+        chat, and remember a traitor on your team may steer you wrong.
+      </p>
+      <p>
+        <b className="text-gold">The shortlist.</b> Once a game (after the 3rd mission, or the last mission before the final night in a short game) the winning team gets no shield.
+        Instead they agree three names in their team chat. That night the traitors must murder one of those three, and shields don’t count.
       </p>
       <p>
         <b className="text-gold">The round table.</b> Everyone alive votes in secret to banish one player. You can change your vote until it closes. Votes are read out one by one.
