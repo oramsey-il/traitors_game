@@ -21,7 +21,7 @@ const headers = { 'x-platform-key': key, origin: base };
 const created = await phone.request.post(`${base}/api/games`, {
   headers,
   data: {
-    config: { name: 'The Castle', days: 1, schedule: { mode: 'player_paced' }, singleDay: { rounds: 2, captains: true, dinnerNight: 2 }, traitors: { count: 2 }, miniGames: { pool: ['quiz_relay', 'timeline'], shuffle: false } },
+    config: { name: 'The Castle', days: 1, schedule: { mode: 'player_paced' }, singleDay: { rounds: 2, captains: true, dinnerNight: 2 }, traitors: { count: 2 }, miniGames: { pool: ['quiz_relay', 'challenge', 'timeline'], shuffle: false } },
     host: { name: 'Oliver', pin: '1234', avatar: { emoji: '🦊', color: '#1d4ed8' } },
   },
 });
@@ -90,6 +90,12 @@ while (Date.now() - started < 14 * 60_000) {
     lastKey = k;
     sameSince = Date.now();
   }
+  if (s.shortlist?.status === 'set' && !seen.has('shortlist')) {
+    // The announcement covers the table for 16 seconds once the names are set.
+    seen.add('shortlist');
+    await tv.waitForTimeout(5500);
+    await tv.screenshot({ path: `${out}/tv-shortlist.png` });
+  }
   if (!seen.has(k)) {
     seen.add(k);
     // Let the scene's entrance and narration play before the picture.
@@ -140,6 +146,13 @@ while (Date.now() - started < 14 * 60_000) {
     await act({ type: 'RevealEndgameChoice', stepIndex: idx }); // the host's turn to light their flame
   else if (st.kind === 'ENDGAME_DECISION' && st.phase === 'intro' && alive && st.intro && !st.intro.iAmReady) await act({ type: 'Ack', stepIndex: idx, stage: 'discuss' });
   else if (st.kind === 'ENDGAME_DECISION' && st.phase === 'voting' && alive && !st.myChoice) await act({ type: 'CastEndgameVote', choice: st.continued ? 'END' : 'CONTINUE' }); // banish again once, to show a secret banishment
+  // The in-room challenge (mission 2): the host starts the clock and marks the first team as winners, so the shortlist gets chosen.
+  if (st.kind === 'MINIGAME' && st.phase === 'live' && st.module === 'challenge' && st.status === 'active' && Date.now() - sameSince > 5000) {
+    const v = st.view as { timerEndsAt: string | null; results: Array<{ teamId: string; won: boolean | null }> };
+    const open = v.results.find((r) => r.won === null);
+    if (!v.timerEndsAt) await act({ type: 'MiniGameAction', action: { type: 'start_timer' } });
+    else if (open) await act({ type: 'MiniGameAction', action: { type: 'result', teamId: open.teamId, won: open === v.results[0] } });
+  }
   // Missions and nights run on a clock: jump ahead once the scene is captured. Anything stuck: the host moves it on.
   if (st.kind === 'MINIGAME' && st.phase === 'live' && st.status === 'active' && Date.now() - sameSince > 6000) await warp(16);
   if (st.kind === 'NIGHT' && !st.ended && Date.now() - sameSince > 6000) await warp(8);

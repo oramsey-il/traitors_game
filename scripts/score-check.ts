@@ -74,6 +74,15 @@ for (const h of ['swell', 'drop', 'sting', 'flip']) {
 await page.locator('input[type=range]').first().fill('1');
 const hot = await level(3000);
 console.log(`vote at full tension: rms ${hot.rms.toFixed(4)}  peak ${hot.peak.toFixed(3)}`);
+// Every sound effect plays without error, and none of them clips (they have their own audio graph, the newest meter).
+await page.getByRole('button', { name: /Stop/ }).click();
+for (const k of await page.locator('[data-sfx]').evaluateAll((els) => els.map((e) => e.getAttribute('data-sfx')!))) {
+  await page.locator(`[data-sfx="${k}"]`).click();
+  const { peak } = await level(2500);
+  const ok = peak > 0.02 && peak < 0.99;
+  if (!ok) failed = true;
+  console.log(`${ok ? 'ok  ' : 'FAIL'} sfx ${k.padEnd(10)} peak ${peak.toFixed(3)}`);
+}
 await browser.close();
 if (errors.length) console.log('console errors:', errors);
 console.log(failed || errors.length ? 'score check FAILED' : 'score check OK');

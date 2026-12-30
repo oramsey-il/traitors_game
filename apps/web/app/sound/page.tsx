@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { score, musicPref, type Hit, type Mood } from '@/lib/score';
+import { sfx } from '@/lib/sound';
 
 /** Audition the table screen's score: every mood and moment, without running a game. */
 const MOODS: Array<[Mood, string]> = [
@@ -21,6 +22,18 @@ const MOODS: Array<[Mood, string]> = [
   ['resolve-faithful', 'Faithful win'],
   ['resolve-traitors', 'Traitors win'],
   ['silent', 'Silence'],
+];
+/** The sound effects for the big moments, as the game plays them. */
+const STINGERS: Array<[string, string, () => void]> = [
+  ['vote1', 'First vote revealed', () => sfx.forEvent('VOTE_REVEALED', { index: 0, total: 6 })],
+  ['vote6', 'Last vote revealed', () => sfx.forEvent('VOTE_REVEALED', { index: 5, total: 6 })],
+  ['banish', 'Banished (drum)', () => sfx.forEvent('PLAYER_BANISHED', { role: null })],
+  ['faithful', 'Role: Faithful', () => sfx.forEvent('ROLE_REVEALED', { role: 'faithful' })],
+  ['traitor', 'Role: Traitor', () => sfx.forEvent('ROLE_REVEALED', { role: 'traitor' })],
+  ['shortlist', 'Murder shortlist', () => sfx.forEvent('SHORTLIST_SET', {})],
+  ['step', 'Next stage (gong)', () => sfx.play('step')],
+  ['morning', 'Morning', () => sfx.play('morning')],
+  ['finished', 'Game over', () => sfx.play('win')],
 ];
 const HITS: Array<[Hit, string]> = [
   ['swell', 'Vote revealed (swell)'],
@@ -76,6 +89,16 @@ export default function SoundPage() {
         <div className="grid grid-cols-2 gap-2">
           {HITS.map(([h, label]) => (
             <button key={h} data-hit={h} onClick={() => score.hit(h)} disabled={!on} className="rounded-lg border border-white/10 px-3 py-2 text-left text-sm disabled:opacity-40">
+              {label}
+            </button>
+          ))}
+        </div>
+      </section>
+      <section>
+        <h2 className="mb-2 text-sm uppercase tracking-widest text-muted">Sound effects</h2>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          {STINGERS.map(([k, label, fire]) => (
+            <button key={k} data-sfx={k} onClick={fire} className="rounded-lg border border-white/10 px-3 py-2 text-left text-sm">
               {label}
             </button>
           ))}

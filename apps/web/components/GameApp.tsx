@@ -35,7 +35,7 @@ export function GameApp({ code }: { code: string }) {
     () =>
       onEvent((e) => {
         // Sounds only for public moments: every phone in the room plays the same cue.
-        if (soundPref.get()) sfx.forEvent(e.type);
+        if (soundPref.get()) sfx.forEvent(e.type, e.payload);
         if (e.type === 'SYNC_BUZZ' || e.type === 'STEP_OPENED' || e.type === 'PLAYER_BANISHED' || e.type === 'MORNING_ANNOUNCEMENT') {
           buzz(e.type === 'SYNC_BUZZ' ? [200, 80, 200] : [80]);
           setFlash((x) => x + 1);

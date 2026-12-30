@@ -37,11 +37,14 @@ export function CaptainTrial({ s, step, g }: { s: ViewerState; step: MiniGameSte
       {captain ? (
         <div className="my-3 flex flex-col items-center gap-2">
           <Avatar p={captain} size={64} />
-          <p className="font-display text-2xl">{captain.name}</p>
+          <p className="font-display text-2xl">👑 {captain.name} is captain</p>
         </div>
       ) : null}
-      <p className="text-center leading-relaxed">
-        {captain?.name ?? 'The captain'} won the trial and is choosing their team. Only they know what the mission is. If you’re not picked, you’ll be drawn into another team at random.
+      <p className="rounded-lg bg-gold/10 px-3 py-2 text-center font-medium text-gold">
+        Choosing {Math.max(0, (step.captain?.teamSize ?? 1) - 1)} teammates for Mission {step.ordinal} now
+      </p>
+      <p className="mt-2 text-center text-sm leading-relaxed text-muted">
+        They won the trial, and only they know what the mission is. If you’re not picked, you’ll be drawn into another team at random. Nothing to do but wait (or make your case).
       </p>
       {clock}
     </Card>

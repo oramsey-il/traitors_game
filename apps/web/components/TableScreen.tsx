@@ -22,6 +22,8 @@ export function TableScreen({ code, token, onDenied }: { code: string; token: st
   const [offset, setOffset] = useState(0);
   const [soundOn, setSoundOn] = useState(false);
   const [musicVol, setMusicVol] = useState(() => musicPref.get());
+  // When the murder shortlist is set, the table announces it for a while, whatever else is on screen.
+  const [shortlistAt, setShortlistAt] = useState<number | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSeq = useRef(0);
   const q = `t=${encodeURIComponent(token)}`;
@@ -50,10 +52,11 @@ export function TableScreen({ code, token, onDenied }: { code: string; token: st
     if (!ready) return;
     const es = new EventSource(`/api/games/${code}/table/stream?${q}&since=${lastSeq.current}`);
     es.addEventListener('game', (msg) => {
-      const e = JSON.parse((msg as MessageEvent).data) as { seq: number; type: string };
+      const e = JSON.parse((msg as MessageEvent).data) as { seq: number; type: string; payload?: Record<string, unknown> };
       lastSeq.current = Math.max(lastSeq.current, e.seq);
+      if (e.type === 'SHORTLIST_SET') setShortlistAt(Date.now());
       if (soundOn) {
-        sfx.forEvent(e.type);
+        sfx.forEvent(e.type, e.payload ?? {});
         score.forEvent(e.type);
       }
       if (timer.current) clearTimeout(timer.current);
@@ -119,6 +122,7 @@ export function TableScreen({ code, token, onDenied }: { code: string; token: st
           </div>
         </div>
       ) : null}
+      {shortlistAt && now && now - offset - shortlistAt < SHORTLIST_MS && s.shortlist?.names ? <ShortlistAnnouncement s={s} /> : null}
       {s.game.buzz && now && now - new Date(s.game.buzz.at).getTime() < BUZZ_MS ? (
         <div className="flash absolute inset-0 z-50 flex items-center justify-center bg-ink p-[6vw] text-center">
           <p className="font-display text-[clamp(3rem,6vw,8rem)] leading-tight text-gold">{s.game.buzz.card ?? 'Look up.'}</p>
@@ -163,6 +167,36 @@ function Fit({ children }: { children: React.ReactNode }) {
 // ---------------------------------------------------------------------------
 // Typography and small parts
 // ---------------------------------------------------------------------------
+
+/** How long the murder shortlist announcement holds the table screen. */
+const SHORTLIST_MS = 16_000;
+
+/** Full screen: the three players up for murder tonight. */
+function ShortlistAnnouncement({ s }: { s: ViewerState }) {
+  const byId = byIdOf(s);
+  const sl = s.shortlist!;
+  const names = (sl.names ?? []).map((id) => byId(id)).filter((p): p is PublicPlayer => !!p);
+  return (
+    <div className="tv-blood absolute inset-0 z-40 flex flex-col items-center justify-center px-[6vw] text-center">
+      <p className={`${EYEBROW} tv-in`}>The murder shortlist</p>
+      <h1 className={`${HEADLINE} tv-in mt-[1.6vh]`} style={{ animationDelay: '0.4s' }}>
+        Up for murder
+      </h1>
+      <p className={`${NARRATION} tv-in mt-[1.8vh] max-w-[70vw]`} style={{ animationDelay: '1s' }}>
+        {sl.method === 'fallback' ? `The ${sl.teamName} couldn’t agree, so their most-picked names stand.` : `The ${sl.teamName} have chosen.`}{' '}
+        {s.step?.kind === 'NIGHT' ? 'Tonight' : 'After tonight’s round table'}, the traitors must murder one of these {names.length === 3 ? 'three' : names.length}. No shield will save them.
+      </p>
+      <div className="mt-[4.5vh] flex justify-center gap-[4vw]">
+        {names.map((p, i) => (
+          <div key={p.id} className="tv-pop flex flex-col items-center gap-[1.4vh]" style={{ animationDelay: `${2 + i * 1.1}s` }}>
+            <Face p={p} size="clamp(6rem,11vw,13rem)" ring="blood" />
+            <span className="font-display text-[clamp(1.6rem,2.8vw,3.6rem)]">{p.name}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 /** How long a buzz card covers the table screen. Phones keep their own, longer card. */
 const BUZZ_MS = 6_000;
@@ -276,8 +310,10 @@ function toneOf(s: ViewerState): string {
   const st = s.step;
   if (s.outcome || s.game.status === 'lobby') return '';
   if (st?.kind === 'NIGHT') return 'tv-night';
-  if (st?.kind === 'MORNING') return 'tv-dawn';
+  // Daytime: breakfast and missions are lighter. The round table and the endgame return to candlelight.
+  if (st?.kind === 'MORNING' || st?.kind === 'MINIGAME') return 'tv-day';
   if (st?.kind === 'ROUNDTABLE' && (st.phase === 'farewell' || st.phase === 'done') && st.outcome?.banishedId) return 'tv-blood';
+  if (st?.kind === 'ROUNDTABLE' || st?.kind === 'ENDGAME_DECISION') return 'tv-candle-dark';
   return '';
 }
 
@@ -710,15 +746,20 @@ function Mission({ s, st, now }: { s: ViewerState; st: MiniGameStepView; now: nu
   if (st.phase === 'captain') {
     const cap = st.captain?.id ? byId(st.captain.id) : undefined;
     return (
-      <Scene eyebrow={`Mission ${st.ordinal} · The captain`} title={cap ? cap.name : 'The captain'}>
-        {cap ? <Face p={cap} size="clamp(7rem,14vw,16rem)" ring="gold" className="tv-in mt-[3vh]" /> : null}
+      <Scene eyebrow={`Mission ${st.ordinal} · The captain`} title={cap ? `👑 ${cap.name} is captain` : 'The captain'}>
+        {cap ? <Face p={cap} size="clamp(5rem,9vw,11rem)" ring="gold" className="tv-in mt-[2.4vh]" /> : null}
+        <div className="tv-glass tv-in mt-[3vh] px-[3vw] py-[2vh]" style={{ animationDelay: '0.8s' }}>
+          <p className="text-[clamp(0.8rem,1.1vw,1.4rem)] uppercase tracking-[0.3em] text-gold">Happening now</p>
+          <p className="font-display mt-[0.8vh] text-[clamp(1.5rem,2.8vw,3.4rem)] leading-tight">
+            {cap ? cap.name : 'The captain'} is choosing {Math.max(0, (st.captain?.teamSize ?? 1) - 1)} teammates on their phone
+          </p>
+        </div>
         <Lines
           lines={[
-            'has won the trial.',
-            'Only they know what the mission is. Now they choose who stands with them.',
-            `${(st.captain?.teamSize ?? 1) - 1} places on their team. Will you be one of them?`,
+            'They won the trial. Only they know what the mission is.',
+            'Everyone not picked will be drawn into the other teams at random.',
           ]}
-          delay={0.8}
+          delay={1.6}
           step={1.6}
         />
       </Scene>
@@ -780,7 +821,9 @@ function Mission({ s, st, now }: { s: ViewerState; st: MiniGameStepView; now: nu
                 : st.prize === 'shield'
                   ? 'One of them now holds a shield. Only they know who.'
                   : 'Pride, and nothing more.'
-              : 'Nobody reached the target. No shield is won this time.'}
+              : st.prize === 'shortlist'
+                ? 'Nobody reached the target, so there is no murder shortlist: tonight the traitors may choose anyone.'
+                : 'Nobody reached the target. No shield is won this time.'}
             {result.tiebreak ? ` (Tied on points: ${result.tiebreak.by === 'time' ? 'they finished first' : 'settled at random'}.)` : ''}
           </p>
         </>
@@ -844,7 +887,12 @@ function Teams({ s, st }: { s: ViewerState; st: MiniGameStepView }) {
     <div className="mt-[3vh] flex flex-wrap justify-center gap-[1.4vw]">
       {st.teams.map((t, i) => (
         <div key={t.id} className="tv-glass tv-in px-[1.6vw] py-[1.4vh]" style={{ animationDelay: `${1.5 + i * 0.2}s` }}>
-          <p className="font-display text-center text-[clamp(1.2rem,2vw,2.6rem)] text-gold">{t.name}</p>
+          <p className="font-display text-center text-[clamp(1.2rem,2vw,2.6rem)] text-gold">
+            {t.name}
+            {st.captain?.id && t.memberIds.includes(st.captain.id) ? (
+              <span className="ml-[0.6vw] align-middle font-sans text-[clamp(0.6rem,0.85vw,1.05rem)] uppercase tracking-[0.2em] text-muted">👑 hand-picked</span>
+            ) : null}
+          </p>
           <div className="mt-2 flex flex-wrap justify-center gap-[0.6vw]">
             {t.memberIds.map((id) => {
               const p = byId(id);

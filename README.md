@@ -8,6 +8,8 @@ A mobile-first web app for playing a *Traitors*-style social deduction game with
 
 **Update (29 Dec 2026, second round):** voting to continue at the endgame now goes straight to another round table and endgame vote, with no extra mission. Trivia, Atlas, History, Timeline and Year Guess are scored individually: every player's own right answers add to the team's score, shown as a percentage of everything the team could have scored, so teams of different sizes compare fairly. Timeline is longer. Small text boxes are now 16px so iPhones don't zoom in (and scroll sideways) when one is tapped, and the page can never be wider than the phone.
 
+**Update (30 Dec 2026, music round 2):** drums for banishments and role reveals (Faithful: minor; Traitor: major), a harder vote hit, daytime keys and a lighter screen for breakfast and missions, melodies that vary, a full-screen "Up for murder" announcement when the shortlist is set, and clearer captain screens.
+
 **Update (30 Dec 2026, music):** the table screen has a generated background score that follows each scene (see "Music"); audition it at `/sound`.
 
 **Update (30 Dec 2026):** the endgame reveal is in person: each player in turn says their choice out loud and taps "Reveal my choice" to light their flame; the finale turns the roles over one by one before the result; the table screen shrinks any scene that would not fit a 16:9 screen, so nothing crowds the bottom. See "The endgame".
@@ -131,17 +133,29 @@ Open `/table/<CODE>` on a TV or laptop (for example `traitors.inside-line.co.uk/
 ### Music
 
 The table screen has a background score that is generated live in the browser (`apps/web/lib/score.ts`). There are no recordings, so there is nothing to license. Tap **🔈 Sound off** on the table to switch on both the music and the effects. A 🎻 slider next to it sets the music volume, and 0 turns the music off while keeping the effects. The setting is remembered on that screen. The music follows the game:
-- **Lobby and mission briefings:** a slow minor-key pad.
-- **Missions:** a ticking clock that speeds up as time runs out.
+- **Lobby:** a slow minor-key pad.
+- **Mission briefings and missions (daytime):** higher and brighter, in A minor. Missions add a ticking clock that speeds up as time runs out, with plucked-string phrases.
 - **Round table:** a heartbeat under a dark drone. It quickens during the vote, swells as each vote is read out, and goes quiet for a moment when someone is banished or unmasked.
 - **Night:** cold wind and distant bells.
 - **Dinner night:** a quieter version, so it doesn't intrude on the meal.
-- **Breakfast:** near silence, with a soft sting as each player arrives.
+- **Breakfast (daytime):** higher and lighter, in F major, with a flute and soft bells, and a sting as each player arrives.
 - **Endgame and finale:** a held, rising chord with a heartbeat, a swell for each flame and each role card.
 - **The result:** a major-key resolve if the Faithful win, a dark one if the Traitors win.
 - **Paused:** silence.
 
-To hear each scene without running a game, open `/sound`. The music only ever plays on the table screen, never on phones, and it only reacts to public game state.
+Each scene also has a solo voice: cello at the round table and endgame, flute by day, glass-like tones at night. It plays short phrases made up fresh each time from the scene's scale and fitted to the chord underneath. The chord progressions also vary from one time round to the next, so it doesn't loop.
+
+**Sound effects** (they play with sound on, even at music volume 0):
+- **Next stage:** a low gong.
+- **Each vote revealed:** a heavy drum and a dissonant low stab, harder with each vote.
+- **Banished:** one great drum.
+- **Role reveal:** a Faithful gets a second grave drum and a minor chord; a Traitor gets a drum roll and a major chord.
+- **Murder shortlist:** a drum and a dark chord.
+- **Game over:** a drum and a chord that gives nothing away; the finale reveal follows.
+
+**Screen tone:** breakfast and missions are warmer and lighter (day); the round table and endgame go darker (night). Nights keep the blue, starry screen.
+
+To hear each scene and sound effect without running a game, open `/sound`. The music only ever plays on the table screen, never on phones, and it only reacts to public game state.
 
 ## Launch pages
 
