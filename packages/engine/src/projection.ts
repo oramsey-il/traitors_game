@@ -310,6 +310,11 @@ function stepView(s: GameState, me: PlayerState | null): StepView | null {
         intro: eg.phase === 'intro' && paced(s) ? readyView(discussionReady(s), eligibleVoterIds(s), me) : null,
         revealed,
         revealTotal: (eg.revealVoterIds ?? eg.revealOrder)?.length ?? null,
+        revealOrderIds: eg.revealVoterIds ? [...eg.revealVoterIds] : null,
+        revealTurn:
+          eg.phase === 'revealing' && !eg.result && eg.revealVoterIds && (eg.revealShown ?? 0) < eg.revealVoterIds.length
+            ? { playerId: eg.revealVoterIds[eg.revealShown ?? 0]!, endsAt: eg.revealNextAt ?? null }
+            : null,
         alive: s.players.filter(isAlive).length,
         continued: s.extraLoops,
       };
@@ -393,6 +398,24 @@ function ultimatumView(s: GameState, nightStepIdx: number): { targetId: string; 
   return { targetId: o.targetId, status: o.status === 'pending' ? 'pending' : o.status === 'accepted' ? 'joined' : 'refused' };
 }
 
+/**
+ * The finale turns over every role that was still secret, one at a time: the eliminated first, then
+ * the survivors. The order is fixed per game (from the commitment salt) so every screen agrees.
+ */
+function finaleRevealOrder(s: GameState): string[] {
+  const publicBefore = (p: PlayerState) =>
+    (p.status === 'banished' && s.config.voting.revealRoleOnBanish && p.roleRevealed !== false) || (p.status === 'murdered' && s.config.voting.revealRoleOnMurder);
+  const salt = s.commitment?.salt ?? s.id;
+  const key = (id: string) => {
+    let h = 2166136261;
+    for (const ch of salt + id) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
+    return h;
+  };
+  const hidden = s.players.filter((p) => s.roles[p.id] && !publicBefore(p));
+  const byKey = (a: PlayerState, b: PlayerState) => key(a.id) - key(b.id);
+  return [...hidden.filter((p) => !isAlive(p)).sort(byKey), ...hidden.filter(isAlive).sort(byKey)].map((p) => p.id);
+}
+
 function outcomeView(s: GameState, verify?: (canonical: string, salt: string) => string): OutcomeView | null {
   if (!s.outcome) return null;
   const c = s.commitment;
@@ -401,6 +424,8 @@ function outcomeView(s: GameState, verify?: (canonical: string, salt: string) =>
     reason: s.outcome.reason,
     roles: Object.fromEntries(Object.entries(s.roles).map(([id, r]) => [id, { role: r.role, originalRole: r.originalRole, recruitedAtStep: r.recruitedAtStep }])),
     winners: [...(s.outcome.winners ?? [])],
+    finishedAt: s.finishedAt ?? null,
+    revealOrder: finaleRevealOrder(s),
     commitment: c ? { hash: c.hash, salt: c.salt, verified: verify ? verify(c.canonical, c.salt) === c.hash : false } : null,
   };
 }

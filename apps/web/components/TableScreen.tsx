@@ -1,11 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { stepLabel } from '@traitors/engine';
 import type { EndgameView, MiniGameStepView, MorningView, PublicPlayer, RoundtableView, ViewerState } from '@traitors/shared';
 import { formatRemaining, useNow } from '@/lib/client';
 import { MISSION_QUICK, prizeLine, roundtableSpeech } from '@/lib/narrative';
 import { sfx } from '@/lib/sound';
+import { finaleProgress } from '@/lib/finale';
 import { Flame } from './Flame';
 
 /**
@@ -71,10 +72,12 @@ export function TableScreen({ code, token, onDenied }: { code: string; token: st
     <main className={`tv ${tone}`}>
       {tone === 'tv-night' ? <Stars /> : null}
       <Header s={s} now={now} soundOn={soundOn} toggleSound={() => setSoundOn((x) => !x)} />
-      <section className="relative z-10 flex min-h-0 flex-col items-center justify-center px-[5vw]">
-        <div key={scene} className="tv-in flex w-full max-w-[110rem] flex-col items-center">
-          <Stage s={s} now={now} />
-        </div>
+      <section className="relative z-10 min-h-0">
+        <Fit>
+          <div key={scene} className="tv-in flex w-full flex-col items-center">
+            <Stage s={s} now={now} />
+          </div>
+        </Fit>
       </section>
       <Footer s={s} />
       {s.game.paused ? (
@@ -91,6 +94,38 @@ export function TableScreen({ code, token, onDenied }: { code: string; token: st
         </div>
       ) : null}
     </main>
+  );
+}
+
+/**
+ * The stage fills the space between the header and the footer of a 16:9 screen. If a scene is ever
+ * taller than that space, it is scaled down to fit rather than spilling into the footer.
+ * `data-fit` records the scale (1 = no shrinking) for the screenshot checks.
+ */
+function Fit({ children }: { children: React.ReactNode }) {
+  const outer = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null);
+  const [k, setK] = useState(1);
+  useLayoutEffect(() => {
+    const o = outer.current;
+    const i = inner.current;
+    if (!o || !i) return;
+    // The observer also fires once straight away, which takes the first measurement.
+    const ro = new ResizeObserver(() => {
+      const avail = o.clientHeight;
+      const need = i.offsetHeight; // unaffected by the scale transform
+      setK(need > avail && need > 0 ? Math.max(0.55, (avail / need) * 0.98) : 1);
+    });
+    ro.observe(o);
+    ro.observe(i);
+    return () => ro.disconnect();
+  }, []);
+  return (
+    <div ref={outer} className="absolute inset-0 flex items-center justify-center overflow-hidden px-[5vw] py-[1vh]">
+      <div ref={inner} data-fit={k.toFixed(2)} className="flex w-full max-w-[110rem] flex-col items-center" style={{ transform: k < 1 ? `scale(${k})` : undefined, transformOrigin: 'center' }}>
+        {children}
+      </div>
+    </div>
   );
 }
 
@@ -312,8 +347,9 @@ function Footer({ s }: { s: ViewerState }) {
   const aid = aidOf(s);
   const roster = s.players.filter((p) => p.publicStatus !== 'removed' && p.publicStatus !== 'pending');
   const showNext = !!next && !s.outcome && !lobby;
-  // The voting ring already seats everyone still in, so the strip would only crowd it.
-  const voting = s.step?.kind === 'ROUNDTABLE' && s.step.phase === 'voting';
+  // The voting ring and the endgame's flame cards already show everyone, so the strip would only crowd them.
+  const voting =
+    (s.step?.kind === 'ROUNDTABLE' && s.step.phase === 'voting') || (s.step?.kind === 'ENDGAME_DECISION' && (s.step.phase === 'revealing' || s.step.phase === 'done'));
   return (
     <footer className="relative z-10 px-[3vw] pb-[2.2vh]">
       {!lobby && !s.outcome && !voting ? (
@@ -405,7 +441,10 @@ function aidOf(s: ViewerState): string | null {
     case 'ENDGAME_DECISION':
       if (st.phase === 'intro') return st.intro ? 'Listen to how the endgame works. Then tap “I’m ready to decide”.' : 'Listen to how the endgame works. The vote opens on your phones shortly.';
       if (st.phase === 'voting') return 'On your phone, choose “End the game” or “Banish again”, then lock it in.';
-      if (st.phase === 'revealing') return 'Eyes up. Every choice is revealed by name: green flame to end, red flame to banish again.';
+      if (st.phase === 'revealing') {
+        const who = st.revealTurn ? s.players.find((p) => p.id === st.revealTurn!.playerId)?.name : null;
+        return who ? `${who}: say your choice out loud, then tap “Reveal my choice”.` : 'Eyes up. Every choice is revealed by the one who made it.';
+      }
       return null;
     default:
       return null;
@@ -418,7 +457,7 @@ function aidOf(s: ViewerState): string | null {
 
 function Stage({ s, now }: { s: ViewerState; now: number }) {
   if (s.game.status === 'lobby') return <Lobby s={s} />;
-  if (s.outcome) return <Finale s={s} />;
+  if (s.outcome) return <Finale s={s} now={now} />;
   const st = s.step;
   switch (st?.kind) {
     case 'INTRO':
@@ -457,9 +496,9 @@ function Stage({ s, now }: { s: ViewerState; now: number }) {
       );
     case 'ROLE_REVEAL':
       return (
-        <Scene eyebrow="The roles are dealt" title="Look at your phone. Only your phone.">
-          <div className="tv-candle my-[3vh] text-[clamp(5rem,10vw,12rem)]">✉️</div>
-          <Lines lines={['Shield the screen. Read it once.', 'Then look up, and smile as if nothing has changed.']} />
+        <Scene eyebrow="The roles are dealt" title="Look at your phone">
+          <div className="tv-candle my-[1.5vh] text-[clamp(4rem,7vw,8rem)] leading-none">✉️</div>
+          <Lines lines={['Only your phone. Shield the screen and read it once.', 'Then look up, and smile as if nothing has changed.']} />
           <Pips count={st.ackCount} total={st.total} label="have seen their role" />
         </Scene>
       );
@@ -1086,41 +1125,41 @@ function Endgame({ s, st }: { s: ViewerState; st: EndgameView }) {
     );
   }
   if (st.phase === 'revealing' || st.phase === 'done') {
-    const total = Math.max(st.revealTotal ?? 0, st.revealed.length);
     const ends = st.revealed.filter((c) => c.choice === 'END').length;
     const doubters = st.revealed.filter((c) => c.choice === 'CONTINUE').length;
+    const turn = st.revealTurn ? byIdOf(s)(st.revealTurn.playerId) : undefined;
+    // Every player has a card from the start, in speaking order; older games show anonymous cards.
+    const cards: Array<{ playerId: string | null; choice: 'END' | 'CONTINUE' | null }> = st.revealOrderIds
+      ? st.revealOrderIds.map((id) => ({ playerId: id, choice: st.revealed.find((c) => c.playerId === id)?.choice ?? null }))
+      : Array.from({ length: Math.max(st.revealTotal ?? 0, st.revealed.length) }, (_, i) => ({ playerId: st.revealed[i]?.playerId ?? null, choice: st.revealed[i]?.choice ?? null }));
     return (
       <div className="flex w-full flex-col items-center">
         <p className={EYEBROW}>The endgame</p>
-        <h1 className={`${HEADLINE} mt-[1.6vh]`}>{st.result ? (st.result.decision === 'end' ? 'Unanimous' : 'Not unanimous') : 'The choices'}</h1>
-        <p className={`${NARRATION} mt-[1.6vh]`}>
-          {st.result ? (
-            `${ends} to end the game, ${doubters} to banish again.`
-          ) : (
-            <>
-              One by one, every choice is revealed. A green flame to end the game. A red flame to banish again.
-            </>
-          )}
+        <h1 className={`${HEADLINE} mt-[1.2vh]`}>{st.result ? (st.result.decision === 'end' ? 'Unanimous' : 'Not unanimous') : turn ? `${turn.name}, it’s your turn` : 'The choices'}</h1>
+        <p key={turn?.id ?? 'x'} className={`${NARRATION} tv-in mt-[1.4vh]`}>
+          {st.result
+            ? `${ends} to end the game, ${doubters} to banish again.`
+            : turn
+              ? 'Tell everyone what you chose. Then light your flame: green to end the game, red to banish again.'
+              : 'Every choice, revealed by the one who made it.'}
         </p>
         <div className="mt-[3vh] flex max-w-[88vw] flex-wrap justify-center gap-[1.4vw]">
-          {Array.from({ length: total }, (_, i) => {
-            const c = st.revealed[i];
-            const p = c?.playerId ? byIdOf(s)(c.playerId) : undefined;
+          {cards.map((c, i) => {
+            const p = c.playerId ? byIdOf(s)(c.playerId) : undefined;
+            const current = !!turn && c.playerId === turn.id;
             return (
               <div
-                key={`${i}:${c?.playerId ?? ''}:${c?.choice ?? ''}`}
-                className={`${c ? 'tv-flip' : 'tv-breathe'} flex h-[clamp(7rem,12.5vw,15rem)] w-[clamp(5.5rem,9.5vw,12rem)] flex-col items-center justify-center gap-[0.8vh] rounded-2xl border-2 p-2 text-center ${
-                  c?.choice === 'END' ? 'border-green-500/70 bg-green-500/10' : c?.choice === 'CONTINUE' ? 'border-traitor bg-traitor/15' : 'border-white/15 bg-black/40'
+                key={`${c.playerId ?? i}:${c.choice ?? ''}`}
+                className={`${c.choice ? 'tv-flip' : current ? 'tv-breathe' : ''} flex h-[clamp(7rem,12.5vw,15rem)] w-[clamp(5.5rem,9.5vw,12rem)] flex-col items-center justify-center gap-[0.8vh] rounded-2xl border-2 p-2 text-center ${
+                  c.choice === 'END' ? 'border-green-500/70 bg-green-500/10' : c.choice === 'CONTINUE' ? 'border-traitor bg-traitor/15' : current ? 'border-gold bg-gold/10' : 'border-white/15 bg-black/40'
                 }`}
               >
-                <Flame choice={c?.choice ?? null} size="clamp(2rem,3.4vw,4.2rem)" />
-                {p ? <Face p={p} size="clamp(1.5rem,2.2vw,2.8rem)" /> : null}
-                <span className="w-full truncate font-display text-[clamp(0.9rem,1.5vw,1.9rem)] leading-tight">{p ? p.name : c ? '' : '?'}</span>
-                {c ? (
-                  <span className={`text-[clamp(0.6rem,0.85vw,1.05rem)] uppercase tracking-[0.2em] ${c.choice === 'END' ? 'text-green-400' : 'text-traitor'}`}>
-                    {c.choice === 'END' ? 'End the game' : 'Banish again'}
-                  </span>
-                ) : null}
+                <Flame choice={c.choice} size="clamp(2rem,3.4vw,4.2rem)" />
+                {p ? <Face p={p} size="clamp(1.5rem,2.2vw,2.8rem)" ring={current ? 'gold' : undefined} /> : null}
+                <span className="w-full truncate font-display text-[clamp(0.9rem,1.5vw,1.9rem)] leading-tight">{p ? p.name : '?'}</span>
+                <span className={`text-[clamp(0.6rem,0.85vw,1.05rem)] uppercase tracking-[0.2em] ${c.choice === 'END' ? 'text-green-400' : c.choice === 'CONTINUE' ? 'text-traitor' : 'text-muted'}`}>
+                  {c.choice === 'END' ? 'End the game' : c.choice === 'CONTINUE' ? 'Banish again' : current ? 'speaking…' : 'waiting'}
+                </span>
               </div>
             );
           })}
@@ -1129,7 +1168,7 @@ function Endgame({ s, st }: { s: ViewerState; st: EndgameView }) {
           <>
             <p className={`${NARRATION} tv-in mt-[2.4vh]`} style={{ animationDelay: '0.8s' }}>
               {st.result.decision === 'end'
-                ? 'You have chosen to end it. Now we find out whether you were right.'
+                ? 'It’s time to reveal who you really are.'
                 : st.alive <= 3
                   ? 'Back to the round table. After this banishment, only two will remain, and the game will end.'
                   : 'Not everyone is convinced. Back to the round table for another banishment.'}
@@ -1159,7 +1198,60 @@ function Endgame({ s, st }: { s: ViewerState; st: EndgameView }) {
   );
 }
 
-function Finale({ s }: { s: ViewerState }) {
+function Finale({ s, now }: { s: ViewerState; now: number }) {
+  const f = finaleProgress(s, now);
+  if (f && !f.done) return <FinaleReveal s={s} order={f.order} shown={f.shown} />;
+  return <FinaleResult s={s} />;
+}
+
+/** The moment of truth: every role that was still secret is turned over, one at a time. */
+function FinaleReveal({ s, order, shown }: { s: ViewerState; order: string[]; shown: number }) {
+  const byId = byIdOf(s);
+  const o = s.outcome!;
+  const latest = shown > 0 ? byId(order[shown - 1]!) : undefined;
+  const latestRole = latest ? o.roles[latest.id]?.role : undefined;
+  return (
+    <div className="flex w-full flex-col items-center">
+      <p className={EYEBROW}>The moment of truth</p>
+      <h1 className={`${HEADLINE} mt-[1.2vh]`}>Who you really are</h1>
+      <p key={latest?.id ?? 'none'} className={`${NARRATION} tv-in mt-[1.4vh] min-h-[1.5em]`}>
+        {latest ? (
+          <>
+            {latest.name} was{' '}
+            <span className={`not-italic font-bold ${latestRole === 'traitor' ? 'text-traitor' : 'text-faithful'}`}>{latestRole === 'traitor' ? 'a TRAITOR' : 'FAITHFUL'}</span>.
+          </>
+        ) : (
+          'One by one, every secret comes out.'
+        )}
+      </p>
+      <div className="mt-[3vh] flex max-w-[90vw] flex-wrap justify-center gap-[1.4vw]">
+        {order.map((id, i) => {
+          const p = byId(id);
+          const r = o.roles[id];
+          if (!p || !r) return null;
+          const open = i < shown;
+          const traitor = r.role === 'traitor';
+          return (
+            <div
+              key={`${id}:${open}`}
+              className={`${open ? 'tv-flip' : i === shown ? 'tv-breathe' : ''} flex h-[clamp(8rem,14vw,16rem)] w-[clamp(6rem,10vw,12rem)] flex-col items-center justify-center gap-[1vh] rounded-2xl border-2 p-2 text-center ${
+                open ? (traitor ? 'border-traitor bg-traitor/20' : 'border-faithful bg-faithful/15') : i === shown ? 'border-gold/70 bg-black/40' : 'border-white/15 bg-black/40'
+              }`}
+            >
+              <Face p={p} size="clamp(2.4rem,4vw,5rem)" ring={open ? (traitor ? 'blood' : 'faithful') : undefined} dim={!open} />
+              <span className="w-full truncate font-display text-[clamp(0.9rem,1.5vw,1.9rem)] leading-tight">{p.name}</span>
+              <span className={`text-[clamp(0.6rem,0.9vw,1.1rem)] font-bold uppercase tracking-[0.2em] ${open ? (traitor ? 'text-traitor' : 'text-faithful') : 'text-muted'}`}>
+                {open ? (traitor ? 'Traitor' : 'Faithful') : '?'}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function FinaleResult({ s }: { s: ViewerState }) {
   const byId = byIdOf(s);
   const o = s.outcome!;
   const traitors = Object.entries(o.roles)

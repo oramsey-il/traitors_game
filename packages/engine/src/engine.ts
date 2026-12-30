@@ -394,6 +394,10 @@ function handle(s: GameState, cmd: Command, ctx: Ctx, out: EngineEvent[]) {
     case 'CastEndgameVote':
       requireRunning(s);
       return castEndgameVote(s, a, cmd.choice, ctx, em);
+    case 'RevealEndgameChoice':
+      requireRunning(s);
+      if (cmd.stepIndex !== s.stepIndex) return;
+      return revealMyEndgameChoice(s, a, ctx, em);
     case 'MiniGameAction':
       requireRunning(s);
       return miniGameAction(s, a, cmd.action, ctx, em);
@@ -677,11 +681,19 @@ function hostAdvance(s: GameState, ctx: Ctx, em: Emitter) {
   if (st.kind === 'MORNING' && s.morning?.stepIdx === st.idx && s.morning.announced === false) return announceMorning(s, ctx, em);
   if (st.kind === 'ENDGAME_DECISION' && s.endgame && !s.endgame.result) {
     if (s.endgame.phase === 'intro') return openEndgameVoting(s, ctx, em);
-    if (s.endgame.phase === 'revealing') return settleEndgame(s, ctx, em);
+    if (s.endgame.phase === 'revealing') return s.endgame.revealVoterIds ? revealNextEndgameChoice(s, ctx, em, 'host') : settleEndgame(s, ctx, em);
     return closeEndgame(s, ctx, em);
   }
   if (st.kind === 'FINALE') fail('The game is over.');
   return advance(s, ctx, em, 'resolve');
+}
+
+/** The host's button during the endgame reveal: light the current player's flame for them. */
+function endgameRevealLabel(s: GameState): string {
+  const eg = s.endgame!;
+  const next = eg.revealVoterIds?.[eg.revealShown ?? 0];
+  if (!next) return 'Skip to the verdict';
+  return `Reveal ${player(s, next)?.name ?? 'their'}’s choice now`;
 }
 
 /** Label for the host's single Advance button (derived from public info only). */
@@ -699,7 +711,7 @@ export function advanceLabel(s: GameState): string | null {
     ];
   }
   if (st.kind === 'ENDGAME_DECISION' && s.endgame && !s.endgame.result)
-    return s.endgame.phase === 'intro' ? 'Open the endgame vote' : s.endgame.phase === 'revealing' ? 'Skip to the verdict' : 'Close the endgame vote';
+    return s.endgame.phase === 'intro' ? 'Open the endgame vote' : s.endgame.phase === 'revealing' ? endgameRevealLabel(s) : 'Close the endgame vote';
   if (st.kind === 'MORNING' && s.morning?.stepIdx === st.idx && s.morning.announced === false) return 'Announce the news now';
   if (st.kind === 'FINALE') return null;
   return 'Continue to the next step';
@@ -1847,7 +1859,6 @@ function castEndgameVote(s: GameState, a: PlayerState, choice: 'END' | 'CONTINUE
 /** Theatre: explain the endgame before anyone chooses. Timed games open the vote after a pause; paced games when everyone is ready. */
 const ENDGAME_INTRO_MS = 60_000;
 const ENDGAME_INTRO_MIN_MS = 15_000;
-const ENDGAME_REVEAL_LEAD_MS = 3_000;
 const ENDGAME_REVEAL_MS = 2_500;
 
 function openEndgameIntro(s: GameState, ctx: Ctx, em: Emitter) {
@@ -1878,7 +1889,21 @@ function endgameIntroReady(s: GameState, a: PlayerState, ctx: Ctx, em: Emitter) 
   if (paced(s) && req.length > 0 && req.every((id) => list.includes(id))) openEndgameVoting(s, ctx, em);
 }
 
-/** Close the endgame vote. With theatre on, the choices are turned over one by one (no names) before the verdict. */
+/** In-person theatre: how long each player has to announce their choice and light their flame before the game does it for them. */
+const ENDGAME_TURN_MS = 2 * 60_000;
+/** After the last flame is lit, a moment before the verdict. */
+const ENDGAME_SETTLE_MS = 3_000;
+
+function endgameTurnMs(s: GameState): number {
+  const speed = (s.speed ?? 1) * (s.config.rehearsal.enabled ? s.config.rehearsal.speed : 1);
+  return Math.max(30_000, ENDGAME_TURN_MS / speed);
+}
+
+/**
+ * Close the endgame vote. With theatre on, the players take turns in a random order: each says
+ * their choice out loud, then taps to light their flame on the table screen (older games: the
+ * choices are turned over on a timer, with no names).
+ */
 function closeEndgame(s: GameState, ctx: Ctx, em: Emitter) {
   const eg = s.endgame!;
   if (eg.result) return;
@@ -1890,24 +1915,55 @@ function closeEndgame(s: GameState, ctx: Ctx, em: Emitter) {
   eg.votingOpensAt = null;
   eg.revealVoterIds = shuffle(cast, ctx.rng);
   eg.revealShown = 0;
-  eg.revealNextAt = new Date(ctx.now.getTime() + ENDGAME_REVEAL_LEAD_MS).toISOString();
-  em.pub('ENDGAME_REVEAL_STARTED', { stepIndex: eg.stepIdx, total: cast.length });
-  bumpDeadline(s, ctx, ENDGAME_REVEAL_LEAD_MS + cast.length * ENDGAME_REVEAL_MS + 60_000);
-  tickEndgameReveal(s, ctx, em);
+  const turn = endgameTurnMs(s);
+  eg.revealNextAt = new Date(ctx.now.getTime() + turn).toISOString();
+  // The order is public (who speaks when); each choice stays secret until its player reveals it.
+  em.pub('ENDGAME_REVEAL_STARTED', { stepIndex: eg.stepIdx, total: cast.length, order: [...eg.revealVoterIds] });
+  bumpDeadline(s, ctx, cast.length * turn + ENDGAME_SETTLE_MS + 60_000);
+}
+
+/** Light the next player's flame (they tapped, the host moved on, or their turn ran out). */
+function revealNextEndgameChoice(s: GameState, ctx: Ctx, em: Emitter, by: 'player' | 'host' | 'time') {
+  const eg = s.endgame!;
+  const order = eg.revealVoterIds ?? [];
+  const shown = eg.revealShown ?? 0;
+  if (shown >= order.length) return settleEndgame(s, ctx, em);
+  const next = order[shown]!;
+  eg.revealShown = shown + 1;
+  em.pub('ENDGAME_CHOICE_REVEALED', { index: shown + 1, total: order.length, playerId: next, choice: eg.votes[next] ?? null, by });
+  const wait = shown + 1 < order.length ? endgameTurnMs(s) : ENDGAME_SETTLE_MS;
+  eg.revealNextAt = new Date(ctx.now.getTime() + wait).toISOString();
+  bumpDeadline(s, ctx, (order.length - shown - 1) * endgameTurnMs(s) + ENDGAME_SETTLE_MS + 60_000);
+}
+
+/** The player whose turn it is reveals their own choice. */
+function revealMyEndgameChoice(s: GameState, a: PlayerState, ctx: Ctx, em: Emitter) {
+  const st = currentStep(s);
+  const eg = s.endgame;
+  if (st?.kind !== 'ENDGAME_DECISION' || !eg || eg.phase !== 'revealing' || eg.result || !eg.revealVoterIds) fail('There is nothing to reveal right now.');
+  const current = eg!.revealVoterIds![eg!.revealShown ?? 0];
+  if (current !== a.id) fail('It’s not your turn to reveal.', 403);
+  revealNextEndgameChoice(s, ctx, em, 'player');
 }
 
 function tickEndgameReveal(s: GameState, ctx: Ctx, em: Emitter) {
   const eg = s.endgame;
   let guard = 0;
   while (eg && eg.phase === 'revealing' && !eg.result && eg.revealNextAt && ctx.now.getTime() >= new Date(eg.revealNextAt).getTime() && guard++ < 100) {
-    const order = eg.revealVoterIds ?? eg.revealOrder ?? [];
+    if (eg.revealVoterIds) {
+      // A turn ran out (or the pause after the last flame): the game moves on by itself.
+      if ((eg.revealShown ?? 0) >= eg.revealVoterIds.length) {
+        eg.revealNextAt = null;
+        settleEndgame(s, ctx, em);
+      } else revealNextEndgameChoice(s, ctx, em, 'time');
+      continue;
+    }
+    // Older games: the choices are turned over on a timer, with no names.
+    const order = eg.revealOrder ?? [];
     const shown = eg.revealShown ?? 0;
     if (shown < order.length) {
       eg.revealShown = shown + 1;
-      const next = order[shown]!;
-      // Each player's name and choice is turned over in turn (older games: choices only).
-      if (eg.revealVoterIds) em.pub('ENDGAME_CHOICE_REVEALED', { index: shown + 1, total: order.length, playerId: next, choice: eg.votes[next] ?? null });
-      else em.pub('ENDGAME_CHOICE_REVEALED', { index: shown + 1, total: order.length, choice: next });
+      em.pub('ENDGAME_CHOICE_REVEALED', { index: shown + 1, total: order.length, choice: order[shown]! });
       eg.revealNextAt = new Date(new Date(eg.revealNextAt).getTime() + ENDGAME_REVEAL_MS).toISOString();
     } else {
       eg.revealNextAt = null;

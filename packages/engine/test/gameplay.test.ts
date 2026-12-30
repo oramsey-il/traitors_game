@@ -150,12 +150,18 @@ function endgameVote(h: Harness, choice: (id: string) => 'END' | 'CONTINUE') {
   expect(h.step.kind).toBe('ENDGAME_DECISION');
   if (h.state.endgame!.phase === 'intro') h.advance();
   for (const id of h.alive()) h.run({ type: 'CastEndgameVote', actorId: id, choice: choice(id) });
-  for (let i = 0; i < 50 && !h.state.endgame!.result; i++) h.tick(2_500);
+  // Each player in turn lights their flame, then the verdict follows.
+  for (let i = 0; i < 50 && !h.state.endgame!.result; i++) {
+    const eg = h.state.endgame!;
+    const turn = eg.revealVoterIds?.[eg.revealShown ?? 0];
+    if (turn) h.run({ type: 'RevealEndgameChoice', actorId: turn, stepIndex: h.state.stepIndex });
+    else h.tick(3_000);
+  }
   expect(h.state.endgame!.result).not.toBeNull();
 }
 
 describe('the endgame', () => {
-  it('explains first, locks votes in, then turns each player’s choice over one by one, by name', () => {
+  it('explains first, locks votes in, then each player in turn lights their own flame', () => {
     const h = new Harness(staged(), 41).fill(9).start();
     toRoundtable(h, 3);
     h.finishRoundtableNoVotes();
@@ -174,16 +180,53 @@ describe('the endgame', () => {
     const ev = () => view(h, a!).step as unknown as { phase: string; revealed: Shown[]; revealTotal: number; result: unknown };
     expect(ev().revealed).toEqual([]);
     expect(ev().result).toBeNull();
-    h.tick(3_000);
+    // Players take turns: only the one whose turn it is can light their flame.
+    const order = (view(h, a!).step as unknown as { revealOrderIds: string[] }).revealOrderIds;
+    expect(order.length).toBe(9);
+    expect((view(h, a!).step as unknown as { revealTurn: { playerId: string } }).revealTurn.playerId).toBe(order[0]);
+    expect(h.run({ type: 'RevealEndgameChoice', actorId: order[1]!, stepIndex: h.state.stepIndex }, false).ok).toBe(false);
+    h.tick(60_000); // nothing happens by itself for a while: they announce it out loud first
+    expect(ev().revealed).toEqual([]);
+    h.run({ type: 'RevealEndgameChoice', actorId: order[0]!, stepIndex: h.state.stepIndex });
     expect(ev().revealed.length).toBe(1);
     // Each choice is turned over with the name of the player who made it.
     const first = ev().revealed[0]!;
-    expect(first.playerId).not.toBeNull();
+    expect(first.playerId).toBe(order[0]);
     expect(first.choice).toBe(first.playerId === b ? 'CONTINUE' : 'END');
-    for (let i = 0; i < 20 && !h.state.endgame!.result; i++) h.tick(2_500);
+    // The host can light the next one; a turn that runs out (2 minutes) is lit by the game.
+    h.advance();
+    expect(ev().revealed.map((x) => x.playerId)).toEqual(order.slice(0, 2));
+    h.tick(2 * 60_000 + 1_000);
+    expect(ev().revealed.length).toBe(3);
+    for (const id of order.slice(3)) h.run({ type: 'RevealEndgameChoice', actorId: id, stepIndex: h.state.stepIndex });
+    expect(ev().result).toBeNull(); // a moment after the last flame, then the verdict
+    h.tick(3_000);
     expect(ev()).toMatchObject({ phase: 'done', revealTotal: 9, result: { end: 8, cont: 1, decision: 'continue' } });
     expect(ev().revealed.filter((x) => x.choice === 'CONTINUE').map((x) => x.playerId)).toEqual([b]);
     expect(new Set(ev().revealed.map((x) => x.playerId)).size).toBe(9);
+  });
+
+  it('the finale turns over the secret roles one at a time: the eliminated first, the survivors last', () => {
+    const h = new Harness(staged(), 45).fill(9).start();
+    toRoundtable(h, 1);
+    const out = h.faithful()[0]!;
+    voteOut(h, out);
+    if (h.state.roundtable!.phase === 'farewell') h.advance(); // their role is revealed at the table
+    h.advance();
+    toRoundtable(h, 2);
+    h.finishRoundtableNoVotes();
+    endgameVote(h, () => 'END');
+    h.advance();
+    expect(h.state.status).toBe('finished');
+    const o = view(h, h.alive()[0]!).outcome!;
+    expect(o.finishedAt).not.toBeNull();
+    expect(o.revealOrder).not.toContain(out); // already known
+    const alive = new Set(h.alive());
+    const firstAlive = o.revealOrder.findIndex((id) => alive.has(id));
+    expect(o.revealOrder.slice(firstAlive).every((id) => alive.has(id))).toBe(true);
+    expect(o.revealOrder.filter((id) => alive.has(id)).length).toBe(alive.size);
+    // Every screen gets the same order.
+    expect(view(h, h.hostId).outcome!.revealOrder).toEqual(o.revealOrder);
   });
 
   it('without theatre, every player’s choice is named as soon as the vote settles', () => {

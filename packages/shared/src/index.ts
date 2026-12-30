@@ -314,6 +314,9 @@ export interface EndgameView {
   intro: ReadyView | null;
   /** The choices turned over so far (no names), and how many there are. */
   revealed: Array<{ playerId: string | null; choice: 'END' | 'CONTINUE' }>;
+  /** The order the players reveal their choices in (public), and whose turn it is now. */
+  revealOrderIds: string[] | null;
+  revealTurn: { playerId: string; endsAt: string | null } | null;
   revealTotal: number | null;
   alive: number;
   /** How many times the players have already voted to continue. */
@@ -374,6 +377,9 @@ export interface OutcomeView {
   roles: Record<string, { role: Role; originalRole: Role; recruitedAtStep: number | null }>;
   /** The winning side's survivors. */
   winners: string[];
+  finishedAt: string | null;
+  /** Players whose roles were still secret when the game ended, in the order they are revealed. */
+  revealOrder: string[];
   commitment: { hash: string; salt: string; verified: boolean } | null;
 }
 
@@ -500,6 +506,7 @@ export const PlayerActionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('SubmitNightPick'), kind: z.enum(['murder', 'recruit']), targetId: z.string().nullable() }),
   z.object({ type: z.literal('RespondRecruitOffer'), offerId: z.string(), accept: z.boolean() }),
   z.object({ type: z.literal('CastEndgameVote'), choice: z.enum(['END', 'CONTINUE']) }),
+  z.object({ type: z.literal('RevealEndgameChoice'), stepIndex: z.number().int() }),
   z.object({ type: z.literal('MiniGameAction'), action: z.unknown() }),
   z.object({ type: z.literal('SubmitShortlist'), targetIds: z.array(z.string().max(64)).max(3) }),
   z.object({ type: z.literal('PickCaptainTeam'), stepIndex: z.number().int(), memberIds: z.array(z.string().max(64)).max(20) }),

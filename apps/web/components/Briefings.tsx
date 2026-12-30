@@ -222,7 +222,7 @@ export function RoundtableBriefing({ s, rt, g }: { s: ViewerState; rt: Roundtabl
         {rt.endgameNext ? (
           <Section icon="⚖️" title="After this: the endgame">
             <p>
-              Once someone is banished, the endgame begins. Everyone still in chooses <b>End the game</b> or <b>Banish again</b>, and each choice is then revealed by name. The game ends only if <b>every</b> one
+              Once someone is banished, the endgame begins. Everyone still in chooses <b>End the game</b> or <b>Banish again</b>, {s.game.theatre ? 'and then each of you in turn says your choice out loud and lights your flame on the table.' : 'and each choice is then revealed by name.'} The game ends only if <b>every</b> one
               of you chooses to end it. Then every role is revealed: if no traitors are left, the Faithful win. If even one traitor is left, the traitors win.
             </p>
             <p className="mt-1">

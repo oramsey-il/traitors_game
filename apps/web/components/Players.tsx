@@ -1,7 +1,8 @@
 'use client';
 
 import type { ViewerState } from '@traitors/shared';
-import { useLocal } from '@/lib/client';
+import { useLocal, useNow } from '@/lib/client';
+import { roleStillHidden } from '@/lib/finale';
 import { Avatar, Card, RoleBadge, StatusChip, Title } from './ui';
 
 const LEVELS = [
@@ -15,6 +16,7 @@ const LEVELS = [
 /** Roster with a private suspicion meter (stored only on this phone). */
 export function Players({ s }: { s: ViewerState }) {
   const [sus, setSus] = useLocal<Record<string, number>>(`sus:${s.game.code}:${s.me?.id ?? ''}`, {});
+  const now = useNow();
   const order = { alive: 0, approved: 0, pending: 1, banished: 2, murdered: 2, removed: 3 } as Record<string, number>;
   const list = [...s.players].sort((a, b) => (order[a.publicStatus] ?? 9) - (order[b.publicStatus] ?? 9));
   return (
@@ -35,7 +37,8 @@ export function Players({ s }: { s: ViewerState }) {
                 </p>
                 <div className="mt-0.5 flex items-center gap-1.5">
                   <StatusChip status={p.publicStatus} inactive={p.inactive} />
-                  <RoleBadge role={p.revealedRole} />
+                  {/* During the finale's reveal, roles not yet turned over at the table stay hidden here too. */}
+                  <RoleBadge role={roleStillHidden(s, p.id, now) && p.id !== s.me?.id ? null : p.revealedRole} />
                 </div>
               </div>
               {p.id !== s.me?.id && !out ? (

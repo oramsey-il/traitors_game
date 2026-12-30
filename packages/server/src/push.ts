@@ -60,7 +60,7 @@ export function notificationsFor(events: StoredEvent[], players: Array<{ id: str
     } else if (e.type === 'VOTING_OPENED' && e.audience.kind === 'public') {
       out.push({ body: 'Voting is open.', to: null, tag: 'step' });
     } else if (e.type === 'GAME_FINISHED') {
-      out.push({ body: 'The game is over. See who won.', to: null, tag: 'step' });
+      out.push({ body: 'The game is over. Every secret is about to come out.', to: null, tag: 'step' });
     } else if (e.type === 'SYNC_BUZZ') {
       out.push({ body: 'Look at your phone.', to: null, tag: 'buzz' });
     } else if (e.type === 'CHAT_MESSAGE' && typeof p.body === 'string' && p.senderId) {

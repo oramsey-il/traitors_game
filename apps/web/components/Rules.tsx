@@ -53,10 +53,13 @@ export function RulesText({ s }: { s: ViewerState }) {
         there is no recruitment.
       </p>
       <p>
-        <b className="text-gold">The endgame.</b> After the final round table, everyone still in chooses “End the game” or “Banish again”. Choices are hidden until the vote closes, then revealed by name: a green flame for “End the game”, a red flame for “Banish again”. The game ends only if every one of
-        you chooses to end it; then every role is revealed. If any traitor is still in, the traitors win; if none are left, the Faithful win. If anyone chooses to banish again,
+        <b className="text-gold">The endgame.</b> After the final round table, everyone still in chooses “End the game” or “Banish again”. Choices are hidden until the vote closes.{' '}
+        {s.game.theatre
+          ? 'Then, one at a time, each of you tells the room what you chose and taps “Reveal my choice” to light your flame on the table: green for “End the game”, red for “Banish again”.'
+          : 'Then every choice is shown by name: a green flame for “End the game”, a red flame for “Banish again”.'} The game ends only if every one of
+        you chooses to end it; then every secret role is turned over, one at a time. If any traitor is still in, the traitors win; if none are left, the Faithful win. If anyone chooses to banish again,
         you go back to the round table and then decide again. In the endgame the banished don’t reveal their roles, and the game never ends by itself, even when the last traitor
-        has gone. When only two remain, the game ends automatically. The choices are shown one by one, but never who made them.
+        has gone. When only two remain, the game ends automatically.
       </p>
       <p>
         <b className="text-gold">Ghosts.</b> Banished and murdered players keep playing missions and talk in the graveyard, but cannot vote. Ghosts promise not to reveal anything to

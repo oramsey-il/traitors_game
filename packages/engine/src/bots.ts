@@ -104,8 +104,10 @@ export function botCommand(s: GameState, botId: string, rng: Rng): Command | nul
     }
     case 'ENDGAME_DECISION': {
       const eg = s.endgame;
-      if (!eg || eg.result || !isAlive(me) || botId in eg.votes) return null;
-      if (eg.phase === 'intro' || eg.phase === 'revealing') return null;
+      if (!eg || eg.result || !isAlive(me)) return null;
+      // A bot whose turn it is lights its flame.
+      if (eg.phase === 'revealing') return eg.revealVoterIds?.[eg.revealShown ?? 0] === botId ? { type: 'RevealEndgameChoice', actorId: botId, stepIndex: s.stepIndex } : null;
+      if (botId in eg.votes || eg.phase === 'intro') return null;
       return { type: 'CastEndgameVote', actorId: botId, choice: rng.int(10) < 7 ? 'END' : 'CONTINUE' };
     }
     case 'MINIGAME': {

@@ -76,6 +76,7 @@ const keyOf = (s: S) => {
 };
 
 const seen = new Set<string>();
+const crowded: string[] = [];
 let n = 1;
 const phoneShots = new Set(['MINIGAME-trial', 'MINIGAME-captain', 'ENDGAME_DECISION-revealing', 'ROUNDTABLE-debate', 'ROUNDTABLE-voting', 'ROUNDTABLE-farewell', 'MORNING-false', 'NIGHT-true']);
 const started = Date.now();
@@ -94,6 +95,9 @@ while (Date.now() - started < 14 * 60_000) {
     await tv.waitForTimeout(k.includes('revealing') ? 900 : k.includes('MORNING-false') ? 7000 : 4500);
     const label = k.replace(/[^a-z0-9-]/gi, '_');
     await tv.screenshot({ path: `${out}/tv-${String(n).padStart(2, '0')}-${label}.png` });
+    // 16:9 spacing: the stage shrinks a scene that would not fit; flag any that needed much shrinking.
+    const fit = Number((await tv.locator('[data-fit]').first().getAttribute('data-fit').catch(() => '1')) ?? '1');
+    if (fit < 0.9) crowded.push(`${label} (${fit})`);
     const short = `${s.step.kind}-${s.step.phase ?? s.step.announced ?? s.step.ended ?? ''}`;
     if (phoneShots.has(short)) {
       await phone.reload();
@@ -131,6 +135,8 @@ while (Date.now() - started < 14 * 60_000) {
     const others = (st.candidates as string[]).filter((id) => id !== s.me.id).slice(0, need);
     await act({ type: 'PickCaptainTeam', stepIndex: idx, memberIds: others });
   } else if (st.kind === 'NIGHT' && st.dinner && !st.ended && Date.now() - sameSince > 7000) await host({ type: 'HostAdvance', stepIndex: idx });
+  else if (st.kind === 'ENDGAME_DECISION' && st.phase === 'revealing' && st.revealTurn?.playerId === s.me.id && Date.now() - sameSince > 3000)
+    await act({ type: 'RevealEndgameChoice', stepIndex: idx }); // the host's turn to light their flame
   else if (st.kind === 'ENDGAME_DECISION' && st.phase === 'intro' && alive && st.intro && !st.intro.iAmReady) await act({ type: 'Ack', stepIndex: idx, stage: 'discuss' });
   else if (st.kind === 'ENDGAME_DECISION' && st.phase === 'voting' && alive && !st.myChoice) await act({ type: 'CastEndgameVote', choice: st.continued ? 'END' : 'CONTINUE' }); // banish again once, to show a secret banishment
   // Missions and nights run on a clock: jump ahead once the scene is captured. Anything stuck: the host moves it on.
@@ -142,7 +148,18 @@ while (Date.now() - started < 14 * 60_000) {
   }
   await tv.waitForTimeout(500);
 }
+// The finale: the secret roles are turned over one by one, then the result.
+if ((await state()).outcome) {
+  for (const [i, wait] of [2_000, 9_000, 12_000, 30_000].entries()) {
+    await tv.waitForTimeout(wait);
+    await tv.screenshot({ path: `${out}/tv-finale-${i}.png` });
+    const fit = Number((await tv.locator('[data-fit]').first().getAttribute('data-fit').catch(() => '1')) ?? '1');
+    if (fit < 0.9) crowded.push(`finale-${i} (${fit})`);
+    if (i === 0 || i === 3) await phone.screenshot({ path: `${out}/phone-finale-${i}.png`, fullPage: true });
+  }
+}
 console.log(`scenes: ${seen.size}, game ${code}`);
+console.log(crowded.length ? `crowded scenes (shrunk to fit): ${crowded.join(', ')}` : 'every scene fits 16:9 without shrinking');
 if (!(await state()).outcome) console.log('note: the game had not finished when the time limit ran out');
 await browser.close();
 if (errors.length) {

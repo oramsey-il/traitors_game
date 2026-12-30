@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { EndgameView, MorningView, PublicPlayer, RoundtableView, ViewerState } from '@traitors/shared';
 import { type GameHook, api, buzz, formatRemaining, useNow } from '@/lib/client';
+import { finaleProgress } from '@/lib/finale';
 import { RoleCard } from './RoleCard';
 import { RulesText } from './Rules';
 import { Avatar, Card, PlayerPicker, RoleBadge, Title, toast } from './ui';
@@ -76,7 +77,7 @@ export function StepCard({ s, g, openChannel, openDiary }: { s: ViewerState; g: 
           case 'ENDGAME_DECISION':
             return <Endgame s={s} eg={step} g={g} />;
           case 'FINALE':
-            return <Finale s={s} />;
+            return <Finale s={s} g={g} />;
         }
       })()}
       <GateBar s={s} g={g} />
@@ -597,39 +598,14 @@ function Endgame({ s, eg, g }: { s: ViewerState; eg: EndgameView; g: GameHook })
         </p>
       ) : null}
 
-      {eg.phase === 'revealing' || eg.phase === 'done' ? (
-        <div className="mt-2">
-          <p className="text-center text-sm text-muted">
-            {eg.phase === 'revealing' ? 'Each choice is turned over, one by one, with its name.' : 'Every choice.'} <span className="whitespace-nowrap">🟢 end the game</span> ·{' '}
-            <span className="whitespace-nowrap">🔴 banish again</span>
-          </p>
-          <div className="mt-3 grid grid-cols-3 gap-2">
-            {Array.from({ length: Math.max(eg.revealTotal ?? 0, eg.revealed.length) }, (_, i) => {
-              const c = eg.revealed[i];
-              const p = c?.playerId ? s.players.find((x) => x.id === c.playerId) : undefined;
-              return (
-                <div
-                  key={i}
-                  className={`flip-in flex min-h-[96px] flex-col items-center justify-center gap-1 rounded-xl border p-2 text-center ${
-                    c?.choice === 'END' ? 'border-green-500/60 bg-green-500/10' : c?.choice === 'CONTINUE' ? 'border-traitor bg-traitor/15' : 'border-white/15 bg-black/40'
-                  }`}
-                >
-                  <Flame choice={c?.choice ?? null} size={30} />
-                  {p ? <span className="line-clamp-1 text-sm">{p.name}</span> : null}
-                  <span className="text-[11px] uppercase tracking-wide text-muted">{c ? label(c.choice) : '?'}</span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      ) : null}
+      {eg.phase === 'revealing' || eg.phase === 'done' ? <EndgameReveal s={s} eg={eg} g={g} now={now} label={label} /> : null}
 
       {eg.result ? (
         <div className="rise mt-4 rounded-xl bg-black/40 p-4 text-center">
           <p className="font-display text-2xl">{eg.result.decision === 'end' ? 'Unanimous. The game is over.' : 'Not unanimous. The game goes on.'}</p>
           <p className="mt-1 text-sm text-muted">
             {eg.result.decision === 'end'
-              ? 'Every role is about to be revealed.'
+              ? 'It’s time to reveal who you really are.'
               : eg.alive <= 3
                 ? 'Back to the round table. After this banishment only two will remain, and the game ends.'
                 : 'Back to the round table for another banishment. Roles stay secret. Then you decide again.'}
@@ -637,6 +613,72 @@ function Endgame({ s, eg, g }: { s: ViewerState; eg: EndgameView; g: GameHook })
         </div>
       ) : null}
     </Card>
+  );
+}
+
+/**
+ * In-person theatre: the players take turns. Whoever's turn it is says their choice out loud, then
+ * taps to light their flame on the table screen. Everyone else watches who is next.
+ */
+function EndgameReveal({ s, eg, g, now, label }: { s: ViewerState; eg: EndgameView; g: GameHook; now: number; label: (c: 'END' | 'CONTINUE') => string }) {
+  const [busy, setBusy] = useState(false);
+  const turn = eg.revealTurn;
+  const turnPlayer = turn ? s.players.find((p) => p.id === turn.playerId) : undefined;
+  const mine = !!turn && turn.playerId === s.me?.id;
+  const left = turn?.endsAt && now ? new Date(turn.endsAt).getTime() - now : null;
+  const order = eg.revealOrderIds;
+  // With a known order every player has a card from the start; older games show anonymous cards.
+  const cards: Array<{ playerId: string | null; choice: 'END' | 'CONTINUE' | null }> = order
+    ? order.map((id) => ({ playerId: id, choice: eg.revealed.find((c) => c.playerId === id)?.choice ?? null }))
+    : Array.from({ length: Math.max(eg.revealTotal ?? 0, eg.revealed.length) }, (_, i) => ({ playerId: eg.revealed[i]?.playerId ?? null, choice: eg.revealed[i]?.choice ?? null }));
+  const reveal = async () => {
+    setBusy(true);
+    const r = await g.act({ type: 'RevealEndgameChoice', stepIndex: s.game.stepIndex });
+    setBusy(false);
+    if (!r.ok) toast(r.error);
+  };
+  return (
+    <div className="mt-2">
+      {mine ? (
+        <div className="rise mb-3 rounded-xl border-2 border-gold bg-gold/10 p-4 text-center">
+          <p className="text-xs uppercase tracking-[0.3em] text-gold">Your turn</p>
+          <p className="font-display mt-1 text-2xl">Tell everyone what you chose</p>
+          <p className="mt-1 text-sm text-muted">
+            Say it out loud: you chose <b className="text-stone-200">{eg.myChoice ? label(eg.myChoice) : '…'}</b>. Then light your flame on the table.
+          </p>
+          <button className="btn btn-gold mt-3 w-full text-lg" disabled={busy} onClick={reveal}>
+            🔥 Reveal my choice
+          </button>
+          {left !== null ? <p className="mt-2 text-xs text-muted">If you don’t tap within {formatRemaining(left)}, it’s revealed for you.</p> : null}
+        </div>
+      ) : turnPlayer ? (
+        <p className="mb-3 text-center">
+          <b>{turnPlayer.name}</b>’s turn. Listen to what they chose, then watch their flame light up.
+        </p>
+      ) : null}
+      <p className="text-center text-sm text-muted">
+        {eg.phase === 'revealing' ? 'One at a time, in this order.' : 'Every choice.'} <span className="whitespace-nowrap">🟢 end the game</span> ·{' '}
+        <span className="whitespace-nowrap">🔴 banish again</span>
+      </p>
+      <div className="mt-3 grid grid-cols-3 gap-2">
+        {cards.map((c, i) => {
+          const p = c.playerId ? s.players.find((x) => x.id === c.playerId) : undefined;
+          const current = !!turn && c.playerId === turn.playerId;
+          return (
+            <div
+              key={c.playerId ?? i}
+              className={`flip-in flex min-h-[96px] flex-col items-center justify-center gap-1 rounded-xl border p-2 text-center ${
+                c.choice === 'END' ? 'border-green-500/60 bg-green-500/10' : c.choice === 'CONTINUE' ? 'border-traitor bg-traitor/15' : current ? 'border-gold bg-gold/10' : 'border-white/15 bg-black/40'
+              }`}
+            >
+              <Flame choice={c.choice} size={30} />
+              {p ? <span className="line-clamp-1 text-sm">{p.name}</span> : null}
+              <span className="text-[11px] uppercase tracking-wide text-muted">{c.choice ? label(c.choice) : current ? 'speaking…' : '?'}</span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
@@ -662,9 +704,41 @@ function EndgameRules() {
   );
 }
 
-function Finale({ s }: { s: ViewerState }) {
+function Finale({ s, g }: { s: ViewerState; g: GameHook }) {
+  const now = useNow(g.serverOffset);
   const o = s.outcome;
   if (!o) return null;
+  const f = finaleProgress(s, now);
+  if (f && !f.done) {
+    // The moment of truth: the secret roles are turned over one by one, in step with the table screen.
+    return (
+      <Card className="border-gold/50">
+        <p className="text-xs uppercase tracking-[0.4em] text-gold">The moment of truth</p>
+        <Title sub="Every secret role, one at a time. Eyes on the table.">Who you really are</Title>
+        <ul className="flex flex-col gap-2">
+          {f.order.map((id, i) => {
+            const p = s.players.find((x) => x.id === id);
+            const r = o.roles[id];
+            if (!p || !r) return null;
+            const open = i < f.shown;
+            return (
+              <li key={id} className={`flex items-center gap-2 rounded-lg p-1 ${i === f.shown - 1 ? 'bg-gold/10' : ''}`}>
+                <Avatar p={p} size={32} dim={p.publicStatus !== 'alive'} />
+                <span className="flex-1">{p.name}</span>
+                {open ? (
+                  <span className="flip-in">
+                    <RoleBadge role={r.role} />
+                  </span>
+                ) : (
+                  <span className="text-muted">?</span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </Card>
+    );
+  }
   const sorted = [...s.players].filter((p) => o.roles[p.id]).sort((a, b) => (o.roles[a.id]!.role === 'traitor' ? -1 : 1) - (o.roles[b.id]!.role === 'traitor' ? -1 : 1));
   return (
     <div className="flex flex-col gap-4">

@@ -304,7 +304,8 @@ function systemMessages(state: GameState, events: EngineEvent[]): NonNullable<Mu
         if (state.status !== 'lobby') out.push(`${name(p.playerId)} has left the game.`);
         break;
       case 'GAME_FINISHED':
-        out.push(p.winner === 'faithful' ? '🏆 The game is over. The Faithful win!' : '🗡️ The game is over. The Traitors win!');
+        // No winner here: the roles are being turned over one by one at the table, and the chat would spoil it.
+        out.push('🕯️ The game is over. Every secret is about to come out. Eyes on the table.');
         break;
       default:
         break;
