@@ -9,44 +9,45 @@ import { Card, PlayerPicker, Title } from './ui';
 type Mission = NonNullable<ViewerState['secretMissions']>[number];
 
 /**
- * A secret mission card. The text only shows while your finger is down, so a
- * glance over a shoulder reveals nothing; the game checks it by itself.
+ * A secret mission card. Tap to show the text, tap again to hide it, so a glance over a shoulder
+ * reveals nothing; it also hides itself after 20 seconds in case the phone is put down. The game
+ * checks the mission by itself.
  */
 export function SecretMissionCard({ m }: { m: Mission }) {
-  const [held, setHeld] = useState(false);
+  const [shown, setShown] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const hold = () => {
-    setHeld(true);
+  useEffect(() => () => (timer.current ? clearTimeout(timer.current) : undefined), []);
+  const toggle = () => {
     if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => setHeld(false), 6000);
+    if (shown) return setShown(false);
+    setShown(true);
+    timer.current = setTimeout(() => setShown(false), 20_000);
   };
-  const release = () => setHeld(false);
   const when = m.checkAt === 'MINIGAME' ? 'when this mission ends' : 'at the next round table';
   const sub =
     m.status === 'active'
-      ? `Hold to read. The game checks it ${when}. Succeed and you earn a secret clue.`
+      ? `Tap to read. The game checks it ${when}. Succeed and you earn a secret clue.`
       : m.status === 'succeeded'
-        ? 'Done! Hold to read what you earned.'
+        ? 'Done! Tap to read what you earned.'
         : 'Not this time. No clue.';
   return (
     <Card className={m.status === 'active' ? 'border-gold/50' : ''}>
       <Title sub={sub}>{m.status === 'succeeded' ? 'Secret mission complete' : m.status === 'failed' ? 'Secret mission failed' : 'Secret mission'}</Title>
       <button
         type="button"
-        aria-label="Hold to read your secret mission"
+        aria-label={shown ? 'Hide your secret mission' : 'Show your secret mission'}
+        aria-pressed={shown}
         className="flex min-h-[96px] w-full select-none flex-col items-center justify-center gap-3 rounded-xl bg-black/40 p-4 text-center"
-        onPointerDown={hold}
-        onPointerUp={release}
-        onPointerLeave={release}
-        onContextMenu={(e) => e.preventDefault()}
+        onClick={toggle}
       >
-        {held ? (
+        {shown ? (
           <>
             <span className={`font-display text-xl leading-snug ${m.status === 'failed' ? 'text-muted line-through' : ''}`}>{m.text}</span>
             {m.reward ? <span className="font-display text-lg leading-snug text-gold">{m.reward}</span> : null}
+            <span className="text-xs text-muted">Tap to hide</span>
           </>
         ) : (
-          <span className="text-muted">🤫 Hold here</span>
+          <span className="text-muted">🤫 Tap to read</span>
         )}
       </button>
     </Card>

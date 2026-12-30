@@ -45,15 +45,17 @@ await page.waitForTimeout(1500);
 if (await page.getByRole('button', { name: 'Dismiss' }).count()) await page.getByRole('button', { name: 'Dismiss' }).click();
 await page.screenshot({ path: `${out}/m3-challenge-host.png` });
 // Secret mission handed out with the first mission.
-const hold = page.getByRole('button', { name: /Hold to read your secret mission/ }).first();
-const box = await hold.boundingBox();
-if (!box) errors.push('no secret mission card at the first mission');
+const card = page.getByRole('button', { name: /Show your secret mission/ }).first();
+if (!(await card.count())) errors.push('no secret mission card at the first mission');
 else {
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.down();
+  // Tap to show, tap again to hide.
+  await card.click();
   await page.waitForTimeout(400);
-  await page.screenshot({ path: `${out}/m3-secret-card-held.png` });
-  await page.mouse.up();
+  if (!(await page.getByText('Tap to hide').count())) errors.push('secret mission did not show on tap');
+  await page.screenshot({ path: `${out}/m3-secret-card-shown.png` });
+  await page.getByRole('button', { name: /Hide your secret mission/ }).first().click();
+  await page.waitForTimeout(300);
+  if (await page.getByText('Tap to hide').count()) errors.push('secret mission did not hide on the second tap');
 }
 await page.getByRole('button', { name: /countdown/ }).click();
 await page.waitForTimeout(600);
