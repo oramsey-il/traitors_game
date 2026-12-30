@@ -43,6 +43,8 @@ export const LIMITS = {
   create: { max: 10, windowMs: 60_000 },
   /** Wrong platform keys per address before refusing all keys for a while. */
   badKey: { max: 10, windowMs: 10 * 60_000 },
+  /** Wrong table-screen PINs per address per game (4 digits, so kept tight). */
+  tablePin: { max: 10, windowMs: 10 * 60_000 },
   /** Game actions per player: quiz taps and votes, generous. */
   action: { max: 40, windowMs: 10_000 },
 } as const;

@@ -18,11 +18,11 @@ export function teamCount(n: number, target: number, min: number): number {
 export function partition(
   participantIds: string[],
   saboteurIds: string[],
-  opts: { target: number; min: number; placement: 'spread' | 'random' | 'together' },
+  opts: { target: number; min: number; placement: 'spread' | 'random' | 'together'; teams?: number },
   rng: Rng,
   idFor: (i: number) => string,
 ): Team[] {
-  const k = teamCount(participantIds.length, opts.target, opts.min);
+  const k = opts.teams ?? teamCount(participantIds.length, opts.target, opts.min);
   const names = shuffle(TEAM_NAMES, rng);
   const teams: Team[] = Array.from({ length: k }, (_, i) => ({ id: idFor(i), name: names[i % names.length]!, memberIds: [] }));
   if (k === 0) return teams;
@@ -54,4 +54,26 @@ export function partition(
   }
   for (const id of shuffle(others, rng)) place(id, order);
   return teams;
+}
+
+/**
+ * Captain games: the captain's chosen team is kept as it is, and everyone else is split into the
+ * remaining teams (as many teams in all as an ordinary draw would make).
+ */
+export function partitionWithCaptain(
+  participantIds: string[],
+  saboteurIds: string[],
+  captainTeam: string[],
+  opts: { target: number; min: number; placement: 'spread' | 'random' | 'together' },
+  rng: Rng,
+  idFor: (i: number) => string,
+): Team[] {
+  const k = teamCount(participantIds.length, opts.target, opts.min);
+  const chosen = captainTeam.filter((id) => participantIds.includes(id));
+  const rest = participantIds.filter((id) => !chosen.includes(id));
+  const captain: Team = { id: idFor(0), name: '', memberIds: chosen };
+  const others = rest.length > 0 ? partition(rest, saboteurIds, { ...opts, teams: Math.max(1, k - 1) }, rng, idFor) : [];
+  const used = new Set(others.map((t) => t.name));
+  captain.name = shuffle(TEAM_NAMES, rng).find((n) => !used.has(n)) ?? 'Captains';
+  return [captain, ...others];
 }

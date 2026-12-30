@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type GameConfigInput, project } from '../src';
+import { type GameConfigInput, PRESETS, generatePlan, parseConfig, project, shortlistMissionIdx } from '../src';
 import { Harness } from './helpers';
 
 /** The staged flow and last-traitor recruitment, as new games get them. */
@@ -155,7 +155,7 @@ function endgameVote(h: Harness, choice: (id: string) => 'END' | 'CONTINUE') {
 }
 
 describe('the endgame', () => {
-  it('explains first, locks votes in, then turns the choices over one by one with no names', () => {
+  it('explains first, locks votes in, then turns each player’s choice over one by one, by name', () => {
     const h = new Harness(staged(), 41).fill(9).start();
     toRoundtable(h, 3);
     h.finishRoundtableNoVotes();
@@ -166,18 +166,37 @@ describe('the endgame', () => {
     expect(h.state.endgame!.phase).toBe('voting');
     h.run({ type: 'CastEndgameVote', actorId: a!, choice: 'END' });
     expect(h.run({ type: 'CastEndgameVote', actorId: a!, choice: 'CONTINUE' }, false).ok).toBe(false);
+    // Nobody sees anyone else's choice while the vote is open.
+    expect(JSON.stringify(view(h, b!).step)).not.toContain('"END"');
     for (const id of h.alive().filter((x) => x !== a)) h.run({ type: 'CastEndgameVote', actorId: id, choice: id === b ? 'CONTINUE' : 'END' });
     expect(h.state.endgame!.phase).toBe('revealing');
-    const ev = () => view(h, a!).step as { phase: string; revealed: string[]; revealTotal: number; result: unknown };
+    type Shown = { playerId: string | null; choice: string };
+    const ev = () => view(h, a!).step as unknown as { phase: string; revealed: Shown[]; revealTotal: number; result: unknown };
     expect(ev().revealed).toEqual([]);
     expect(ev().result).toBeNull();
     h.tick(3_000);
     expect(ev().revealed.length).toBe(1);
-    // Only the choices are shown, never who made them.
-    expect(ev().revealed.every((x) => x === 'END' || x === 'CONTINUE')).toBe(true);
+    // Each choice is turned over with the name of the player who made it.
+    const first = ev().revealed[0]!;
+    expect(first.playerId).not.toBeNull();
+    expect(first.choice).toBe(first.playerId === b ? 'CONTINUE' : 'END');
     for (let i = 0; i < 20 && !h.state.endgame!.result; i++) h.tick(2_500);
     expect(ev()).toMatchObject({ phase: 'done', revealTotal: 9, result: { end: 8, cont: 1, decision: 'continue' } });
-    expect(ev().revealed.filter((x) => x === 'CONTINUE').length).toBe(1);
+    expect(ev().revealed.filter((x) => x.choice === 'CONTINUE').map((x) => x.playerId)).toEqual([b]);
+    expect(new Set(ev().revealed.map((x) => x.playerId)).size).toBe(9);
+  });
+
+  it('without theatre, every player’s choice is named as soon as the vote settles', () => {
+    const h = new Harness(staged({ theatre: false }), 44).fill(9).start();
+    toRoundtable(h, 3);
+    h.finishRoundtableNoVotes();
+    const [a] = h.alive();
+    for (const id of h.alive()) h.run({ type: 'CastEndgameVote', actorId: id, choice: id === a ? 'CONTINUE' : 'END' });
+    h.advance();
+    const result = h.events.find((e) => e.type === 'ENDGAME_RESULT')!;
+    const choices = result.payload.choices as Array<{ playerId: string; choice: string }>;
+    expect(choices.length).toBe(9);
+    expect(choices.find((c) => c.playerId === a)!.choice).toBe('CONTINUE');
   });
 
   it('roles stay secret once the endgame begins, and losing the last traitor does not end the game', () => {
@@ -371,7 +390,7 @@ describe('player-paced games', () => {
     const [t1, t2] = h.traitors();
     const victim = h.faithful()[0]!;
     for (const t of [t1!, t2!]) h.run({ type: 'SubmitNightPick', actorId: t, kind: 'murder', targetId: victim });
-    h.tick(7 * 60_000);
+    h.tick(9 * 60_000); // nights last 8 minutes
     expect(h.step.kind).toBe('NIGHT');
     expect((view(h, victim).step as { ended: boolean }).ended).toBe(true);
     // The murder waits for the day: nobody can tell who it was from the roster or the ready count.
@@ -394,5 +413,101 @@ describe('player-paced games', () => {
     h.advance(); // start the mission
     h.advance(); // end it and move on
     expect(h.step.kind).toBe('ROUNDTABLE');
+  });
+});
+
+describe('the NYE format: captain trials and the dinner night', () => {
+  const captains = (extra: Partial<GameConfigInput> = {}) => staged({ singleDay: { rounds: 2, openingMiniGames: 1, captains: true }, ...extra });
+  type MissionStep = { module: string | null; name: string | null; phase: string; captain: { id: string | null; teamSize: number | null } | null; teams: Array<{ memberIds: string[] }> };
+  const mission = (h: Harness, id: string) => view(h, id).step as unknown as MissionStep;
+
+  it('the NYE preset is one evening: 3 missions, 3 round tables, and the second night runs through dinner', () => {
+    const plan = generatePlan(parseConfig(PRESETS.nye!.config), 9, ['vault', 'quiz']);
+    expect(plan.map((p) => p.kind)).toEqual([
+      'INTRO', 'RULES', 'ROLE_REVEAL',
+      'MINIGAME', 'ROUNDTABLE', 'NIGHT', 'MORNING',
+      'MINIGAME', 'ROUNDTABLE', 'NIGHT', 'MORNING',
+      'MINIGAME', 'ROUNDTABLE', 'ENDGAME_DECISION',
+    ]);
+    expect(plan.filter((p) => p.kind === 'NIGHT').map((p) => !!p.dinner)).toEqual([false, true]);
+    const h = new Harness({ ...PRESETS.nye!.config, advantages: { shortlist: true } } as GameConfigInput, 50).fill(9).start();
+    // The murder shortlist follows mission 2, so it binds the dinner night.
+    const missions = h.state.steps.filter((x) => x.kind === 'MINIGAME').map((x) => x.idx);
+    expect(shortlistMissionIdx(h.state)).toBe(missions[1]);
+  });
+
+  it('one-evening nights last 8 minutes', () => {
+    expect(parseConfig({ name: 'x' }).schedule.relative.durations.NIGHT).toBe(8);
+  });
+
+  it('the host names the trial winner, who alone learns the mission and picks their team', () => {
+    const h = new Harness(captains(), 51).fill(9).start();
+    h.advanceTo('MINIGAME');
+    expect(h.state.minigame!.phase).toBe('trial');
+    expect(h.state.stepClosesAt).toBeNull(); // no mission clock during the trial
+    const ids = h.alive();
+    const [cap, other] = [ids[3]!, ids[4]!];
+    expect(mission(h, other).module).toBeNull();
+    expect(view(h, other).game.steps.find((x) => x.idx === h.state.stepIndex)!.module).toBeNull();
+    expect(h.events.filter((e) => e.type === 'STEP_OPENED').at(-1)!.payload.module).toBeNull();
+    // Only the host judges the trial.
+    expect(h.run({ type: 'ChooseCaptain', actorId: other, stepIndex: h.state.stepIndex, playerId: other }, false).ok).toBe(false);
+    h.run({ type: 'ChooseCaptain', actorId: h.hostId, stepIndex: h.state.stepIndex, playerId: cap });
+    expect(h.state.minigame!.phase).toBe('captain');
+    expect(mission(h, cap).module).not.toBeNull();
+    expect(mission(h, other).module).toBeNull();
+    expect(mission(h, other).captain).toMatchObject({ id: cap });
+    const size = mission(h, cap).captain!.teamSize!;
+    expect(size).toBeGreaterThan(1);
+    const picks = ids.filter((id) => id !== cap).slice(0, size - 1);
+    expect(h.run({ type: 'PickCaptainTeam', actorId: other, stepIndex: h.state.stepIndex, memberIds: picks }, false).ok).toBe(false);
+    expect(h.run({ type: 'PickCaptainTeam', actorId: cap, stepIndex: h.state.stepIndex, memberIds: picks.slice(1) }, false).ok).toBe(false);
+    h.run({ type: 'PickCaptainTeam', actorId: cap, stepIndex: h.state.stepIndex, memberIds: picks });
+    const teams = h.state.minigame!.teams;
+    expect(teams[0]!.memberIds.sort()).toEqual([cap, ...picks].sort());
+    expect(teams.flatMap((t) => t.memberIds).sort()).toEqual([...ids].sort());
+    expect(teams.length).toBeGreaterThan(1);
+    expect(mission(h, other).module).not.toBeNull();
+    expect(h.state.stepClosesAt).not.toBeNull(); // the mission clock starts once the teams are set
+  });
+
+  it('if the captain runs out of time, the empty places are filled at random; skipping the trial draws random teams', () => {
+    const h = new Harness(captains(), 52).fill(9).start();
+    h.advanceTo('MINIGAME');
+    const cap = h.alive()[2]!;
+    h.run({ type: 'ChooseCaptain', actorId: h.hostId, stepIndex: h.state.stepIndex, playerId: cap });
+    const size = h.state.minigame!.captainTeamSize!;
+    h.tick(3 * 60_000 + 1_000);
+    expect(h.state.minigame!.phase).not.toBe('captain');
+    expect(h.state.minigame!.teams[0]!.memberIds).toContain(cap);
+    expect(h.state.minigame!.teams[0]!.memberIds.length).toBe(size);
+
+    const g = new Harness(captains(), 53).fill(9).start();
+    g.advanceTo('MINIGAME');
+    g.advance(); // skip the trial
+    expect(g.state.minigame!.captainId).toBeNull();
+    expect(g.state.minigame!.teams.flatMap((t) => t.memberIds).length).toBe(g.alive().length);
+  });
+
+  it('the dinner night has no clock: the traitors act during dinner and the host resumes the game', () => {
+    const h = new Harness(staged({ singleDay: { rounds: 2, openingMiniGames: 1, dinnerNight: 1 } }), 54).fill(9).start();
+    h.advanceTo('NIGHT');
+    expect(h.state.night!.dinner).toBe(true);
+    expect(h.state.stepClosesAt).toBeNull();
+    expect((view(h, h.alive()[0]!).step as { dinner: boolean }).dinner).toBe(true);
+    h.tick(3 * 60 * 60_000); // a long dinner
+    expect(h.step.kind).toBe('NIGHT');
+    const victim = h.faithful()[0]!;
+    for (const t of h.traitors()) h.run({ type: 'SubmitNightPick', actorId: t, kind: 'murder', targetId: victim });
+    h.advance(); // dinner is over
+    expect(h.step.kind).toBe('MORNING');
+    for (let i = 0; i < 30 && h.state.morning?.announced === false; i++) h.tick(5_000);
+    expect(h.state.players.find((p) => p.id === victim)!.status).not.toBe('alive');
+  });
+
+  it('the public start event never gives the traitor count away', () => {
+    const h = new Harness(staged(), 55).fill(9).start();
+    const started = h.events.find((e) => e.type === 'GAME_STARTED')!;
+    expect(started.payload).not.toHaveProperty('traitorCount');
   });
 });

@@ -6,6 +6,7 @@ import type { EndgameView, MiniGameStepView, MorningView, PublicPlayer, Roundtab
 import { formatRemaining, useNow } from '@/lib/client';
 import { MISSION_QUICK, prizeLine, roundtableSpeech } from '@/lib/narrative';
 import { sfx } from '@/lib/sound';
+import { Flame } from './Flame';
 
 /**
  * Table screen (section 12.6): a TV or laptop in the room, the centre of the game.
@@ -13,7 +14,7 @@ import { sfx } from '@/lib/sound';
  * it: what is happening, what to do on your phone, and what comes next. Reveals are
  * staged in step with the engine (the banished player's role, the morning arrivals).
  */
-export function TableScreen({ code, token }: { code: string; token: string }) {
+export function TableScreen({ code, token, onDenied }: { code: string; token: string; onDenied?: () => void }) {
   const [s, setS] = useState<ViewerState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [offset, setOffset] = useState(0);
@@ -25,6 +26,7 @@ export function TableScreen({ code, token }: { code: string; token: string }) {
   const refetch = useCallback(async () => {
     const res = await fetch(`/api/games/${code}/table?${q}`, { cache: 'no-store' }).catch(() => null);
     if (!res) return;
+    if (res.status === 401 && onDenied) return onDenied();
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { error?: string };
       return setError(body.error ?? 'Could not load the game.');
@@ -33,7 +35,7 @@ export function TableScreen({ code, token }: { code: string; token: string }) {
     setOffset(new Date(data.serverNow).getTime() - Date.now());
     lastSeq.current = Math.max(lastSeq.current, data.lastSeq);
     setS(data);
-  }, [code, q]);
+  }, [code, q, onDenied]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- initial fetch of an external system (the game server)
@@ -296,7 +298,9 @@ function clockOf(s: ViewerState): { start: string | null; end: string; label: st
     if (st.phase === 'intro' && st.votingOpensAt) return { start: null, end: st.votingOpensAt, label: 'until you decide' };
     if (st.phase !== 'voting') return null;
   }
-  if (st?.kind === 'MINIGAME' && (st.phase === 'briefing' || st.status === 'done')) return null;
+  if (st?.kind === 'MINIGAME' && st.phase === 'captain' && st.captain?.endsAt) return { start: null, end: st.captain.endsAt, label: 'for the captain to pick' };
+  if (st?.kind === 'MINIGAME' && (st.phase !== 'live' || st.status === 'done')) return null;
+  if (st?.kind === 'NIGHT' && st.dinner && !st.ended) return null;
   if (!s.game.closesAt) return null;
   const label = st?.kind === 'NIGHT' ? 'until dawn' : st?.kind === 'ROUNDTABLE' ? 'to vote' : st?.kind === 'ENDGAME_DECISION' ? 'to decide' : 'left';
   return { start: s.game.openedAt, end: s.game.closesAt, label };
@@ -370,6 +374,8 @@ function aidOf(s: ViewerState): string | null {
     case 'ROLE_REVEAL':
       return 'Shield your screen and look at your role. Then tap “I’ve seen my role”.';
     case 'MINIGAME':
+      if (st.phase === 'trial') return 'Phones down. The host explains the trial, then names the winner.';
+      if (st.phase === 'captain') return 'The captain is picking their team on their phone. Everyone else waits to be drawn.';
       if (st.phase === 'briefing') return 'Read the briefing: your team, the rules and what’s at stake. Then tap “I’m ready”.';
       if (st.status === 'done') return 'Mission over. Check the result.';
       return st.module === 'challenge' ? 'Put your phones down. This one happens in the room.' : 'Play on your phone. Talk it through in your team chat.';
@@ -392,13 +398,14 @@ function aidOf(s: ViewerState): string | null {
           return null;
       }
     case 'NIGHT':
+      if (st.dinner && !st.ended) return 'Enjoy your dinner. The traitors may act at any moment. The host resumes the game when dinner is over.';
       return st.ended ? null : 'Open your Diary. Write down your hunches. Say nothing.';
     case 'MORNING':
       return st.announced ? 'Tap to open the morning letter.' : null;
     case 'ENDGAME_DECISION':
       if (st.phase === 'intro') return st.intro ? 'Listen to how the endgame works. Then tap “I’m ready to decide”.' : 'Listen to how the endgame works. The vote opens on your phones shortly.';
       if (st.phase === 'voting') return 'On your phone, choose “End the game” or “Banish again”, then lock it in.';
-      if (st.phase === 'revealing') return 'Eyes up. The choices are turned over one by one, with no names.';
+      if (st.phase === 'revealing') return 'Eyes up. Every choice is revealed by name: green flame to end, red flame to banish again.';
       return null;
     default:
       return null;
@@ -461,7 +468,7 @@ function Stage({ s, now }: { s: ViewerState; now: number }) {
     case 'ROUNDTABLE':
       return <Roundtable s={s} rt={st} />;
     case 'NIGHT':
-      return <Night s={s} ended={st.ended} />;
+      return <Night s={s} ended={st.ended} dinner={st.dinner} />;
     case 'MORNING':
       return <Morning s={s} m={st} now={now} />;
     case 'ENDGAME_DECISION':
@@ -533,10 +540,45 @@ const PERCENT = new Set(['quiz_relay', 'atlas_relay', 'history_relay', 'timeline
 
 function Mission({ s, st, now }: { s: ViewerState; st: MiniGameStepView; now: number }) {
   const byId = byIdOf(s);
-  const quick = MISSION_QUICK[st.module] ?? [st.description];
+  const quick = MISSION_QUICK[st.module ?? ''] ?? [st.description ?? ''];
+  if (st.phase === 'trial') {
+    return (
+      <Scene eyebrow={`Mission ${st.ordinal} · The trial`} title="The trial">
+        <div className="tv-candle my-[2.4vh] text-[clamp(4rem,8vw,10rem)] leading-none">👑</div>
+        <Lines
+          lines={[
+            'Before the mission, a challenge in the room.',
+            'Whoever wins becomes captain. They alone will learn what the mission is, and they will choose who joins them.',
+            'Everyone else will be drawn into teams at random.',
+          ]}
+          step={1.8}
+        />
+        <p className={`${BODY} tv-in mt-[3vh] text-muted`} style={{ animationDelay: '6s' }}>
+          Phones down. The host will explain the challenge.
+        </p>
+      </Scene>
+    );
+  }
+  if (st.phase === 'captain') {
+    const cap = st.captain?.id ? byId(st.captain.id) : undefined;
+    return (
+      <Scene eyebrow={`Mission ${st.ordinal} · The captain`} title={cap ? cap.name : 'The captain'}>
+        {cap ? <Face p={cap} size="clamp(7rem,14vw,16rem)" ring="gold" className="tv-in mt-[3vh]" /> : null}
+        <Lines
+          lines={[
+            'has won the trial.',
+            'Only they know what the mission is. Now they choose who stands with them.',
+            `${(st.captain?.teamSize ?? 1) - 1} places on their team. Will you be one of them?`,
+          ]}
+          delay={0.8}
+          step={1.6}
+        />
+      </Scene>
+    );
+  }
   if (st.phase === 'briefing') {
     return (
-      <Scene eyebrow={`Mission ${st.ordinal}`} title={st.name}>
+      <Scene eyebrow={`Mission ${st.ordinal}`} title={st.name ?? 'Mission'}>
         <div className="mt-[3vh] grid w-full grid-cols-3 gap-[1.4vw]">
           {quick.map((q, i) => (
             <div key={i} className="tv-glass tv-in flex items-start gap-[1vw] p-[1.4vw]" style={{ animationDelay: `${0.3 + i * 0.25}s` }}>
@@ -574,7 +616,7 @@ function Mission({ s, st, now }: { s: ViewerState; st: MiniGameStepView; now: nu
   const summary = ((st.view as { summary?: Array<Record<string, unknown>> } | null)?.summary ?? []) as Array<Record<string, unknown> & { teamId: string }>;
   const result = st.result;
   const winner = result?.winnerTeamId ? st.teams.find((t) => t.id === result.winnerTeamId) : undefined;
-  const unit = PERCENT.has(st.module) ? '%' : ' pts';
+  const unit = PERCENT.has(st.module ?? '') ? '%' : ' pts';
   return (
     <div className="flex w-full flex-col items-center">
       <p className={EYEBROW}>
@@ -660,8 +702,11 @@ function Teams({ s, st }: { s: ViewerState; st: MiniGameStepView }) {
               const p = byId(id);
               return p ? (
                 <div key={id} className="flex w-[clamp(3rem,4.6vw,6rem)] flex-col items-center gap-1">
-                  <Face p={p} size="clamp(1.8rem,2.8vw,3.6rem)" />
-                  <span className="w-full truncate text-center text-[clamp(0.65rem,0.9vw,1.1rem)]">{p.name}</span>
+                  <Face p={p} size="clamp(1.8rem,2.8vw,3.6rem)" ring={id === st.captain?.id ? 'gold' : undefined} />
+                  <span className="w-full truncate text-center text-[clamp(0.65rem,0.9vw,1.1rem)]">
+                    {id === st.captain?.id ? '👑 ' : ''}
+                    {p.name}
+                  </span>
                 </div>
               ) : null;
             })}
@@ -923,7 +968,26 @@ function ShortlistStrip({ s }: { s: ViewerState }) {
 // Night, morning, endgame, finale
 // ---------------------------------------------------------------------------
 
-function Night({ s, ended }: { s: ViewerState; ended: boolean }) {
+function Night({ s, ended, dinner }: { s: ViewerState; ended: boolean; dinner: boolean }) {
+  if (dinner && !ended) {
+    return (
+      <div className="flex w-full flex-col items-center">
+        <div className="tv-candle text-[clamp(4.5rem,9vw,11rem)] leading-none">🍷</div>
+        <p className={`${EYEBROW} mt-[2vh]`}>The last supper</p>
+        <h1 className={`${HEADLINE} mt-[1.6vh]`}>Dinner is served</h1>
+        <Lines
+          lines={[
+            'Eat, drink, and enjoy each other’s company.',
+            'But night has already fallen. Somewhere at this table, the traitors are choosing.',
+            'Not everyone who sits down to dinner will come down to breakfast.',
+          ]}
+          delay={0.6}
+          step={2}
+        />
+        {s.shortlist?.activeTonight && s.shortlist.names ? <ShortlistStrip s={s} /> : null}
+      </div>
+    );
+  }
   if (ended) {
     return (
       <Scene eyebrow="Before dawn" title="The night is over">
@@ -1010,7 +1074,7 @@ function Endgame({ s, st }: { s: ViewerState; st: EndgameView }) {
       <Scene eyebrow={first ? 'The endgame' : `The endgame · decision ${st.continued + 1}`} title={first ? 'Is it over?' : 'Is it over now?'}>
         <Lines
           lines={[
-            `${st.alive} of you remain. Each of you will now choose, in secret: “End the game” or “Banish again”.`,
+            `${st.alive} of you remain. Each of you will now choose: “End the game” or “Banish again”. Nobody sees your choice until the vote closes. Then every choice is revealed, by name.`,
             'If every one of you chooses to end the game, it is over and every role is revealed. No traitors left: the Faithful win. Even one traitor left: the traitors take it all.',
             'If even one of you chooses to banish again, you return to the round table, banish someone else, and then decide again.',
             'From now on, the banished leave with their secret. No role is revealed until the very end, and the game will not end by itself. When only two of you remain, it ends automatically.',
@@ -1022,30 +1086,48 @@ function Endgame({ s, st }: { s: ViewerState; st: EndgameView }) {
     );
   }
   if (st.phase === 'revealing' || st.phase === 'done') {
-    const total = st.revealTotal ?? 0;
+    const total = Math.max(st.revealTotal ?? 0, st.revealed.length);
+    const ends = st.revealed.filter((c) => c.choice === 'END').length;
+    const doubters = st.revealed.filter((c) => c.choice === 'CONTINUE').length;
     return (
       <div className="flex w-full flex-col items-center">
         <p className={EYEBROW}>The endgame</p>
         <h1 className={`${HEADLINE} mt-[1.6vh]`}>{st.result ? (st.result.decision === 'end' ? 'Unanimous' : 'Not unanimous') : 'The choices'}</h1>
-        <p className={`${NARRATION} mt-[1.6vh]`}>{st.result ? '' : 'One by one. Nobody will ever know who chose what.'}</p>
-        <div className="mt-[4vh] flex flex-wrap justify-center gap-[1.4vw]">
+        <p className={`${NARRATION} mt-[1.6vh]`}>
+          {st.result ? (
+            `${ends} to end the game, ${doubters} to banish again.`
+          ) : (
+            <>
+              One by one, every choice is revealed. A green flame to end the game. A red flame to banish again.
+            </>
+          )}
+        </p>
+        <div className="mt-[3vh] flex max-w-[88vw] flex-wrap justify-center gap-[1.4vw]">
           {Array.from({ length: total }, (_, i) => {
             const c = st.revealed[i];
+            const p = c?.playerId ? byIdOf(s)(c.playerId) : undefined;
             return (
               <div
-                key={`${i}:${c ?? ''}`}
-                className={`${c ? 'tv-flip' : 'tv-breathe'} grid h-[clamp(7rem,13vw,16rem)] w-[clamp(5rem,9vw,11rem)] place-items-center rounded-2xl border-2 p-2 text-center font-display text-[clamp(1rem,1.8vw,2.3rem)] leading-tight ${
-                  c === 'END' ? 'border-gold bg-gold/15 text-gold' : c === 'CONTINUE' ? 'border-traitor bg-traitor/15 text-traitor' : 'border-white/15 bg-black/40 text-muted'
+                key={`${i}:${c?.playerId ?? ''}:${c?.choice ?? ''}`}
+                className={`${c ? 'tv-flip' : 'tv-breathe'} flex h-[clamp(7rem,12.5vw,15rem)] w-[clamp(5.5rem,9.5vw,12rem)] flex-col items-center justify-center gap-[0.8vh] rounded-2xl border-2 p-2 text-center ${
+                  c?.choice === 'END' ? 'border-green-500/70 bg-green-500/10' : c?.choice === 'CONTINUE' ? 'border-traitor bg-traitor/15' : 'border-white/15 bg-black/40'
                 }`}
               >
-                {c === 'END' ? 'End the game' : c === 'CONTINUE' ? 'Banish again' : '?'}
+                <Flame choice={c?.choice ?? null} size="clamp(2rem,3.4vw,4.2rem)" />
+                {p ? <Face p={p} size="clamp(1.5rem,2.2vw,2.8rem)" /> : null}
+                <span className="w-full truncate font-display text-[clamp(0.9rem,1.5vw,1.9rem)] leading-tight">{p ? p.name : c ? '' : '?'}</span>
+                {c ? (
+                  <span className={`text-[clamp(0.6rem,0.85vw,1.05rem)] uppercase tracking-[0.2em] ${c.choice === 'END' ? 'text-green-400' : 'text-traitor'}`}>
+                    {c.choice === 'END' ? 'End the game' : 'Banish again'}
+                  </span>
+                ) : null}
               </div>
             );
           })}
         </div>
         {st.result ? (
           <>
-            <p className={`${NARRATION} tv-in mt-[4vh]`} style={{ animationDelay: '0.8s' }}>
+            <p className={`${NARRATION} tv-in mt-[2.4vh]`} style={{ animationDelay: '0.8s' }}>
               {st.result.decision === 'end'
                 ? 'You have chosen to end it. Now we find out whether you were right.'
                 : st.alive <= 3

@@ -51,6 +51,14 @@ import {
  * never spreads internal objects. Every key is always present; values a viewer
  * may not see are null, so traitor and faithful payloads have the same shape.
  */
+/** Captain games keep each mission secret until its teams are set (except from the trial's winner). */
+function missionHidden(s: GameState, x: GameState['steps'][number], viewerId: string | null): boolean {
+  if (x.kind !== 'MINIGAME') return false;
+  if (x.status === 'pending') return s.config.miniGames.shuffle || !!s.captains;
+  const mg = s.minigame;
+  return !!s.captains && x.status === 'active' && mg?.stepIdx === x.idx && (mg.phase === 'trial' || mg.phase === 'captain') && viewerId !== mg.captainId;
+}
+
 export function project(
   s: GameState,
   viewer: Viewer,
@@ -97,7 +105,7 @@ export function project(
     day: x.day,
     round: x.round,
     status: x.status,
-    module: x.status === 'pending' && s.config.miniGames.shuffle ? null : x.module,
+    module: missionHidden(s, x, me?.id ?? null) ? null : x.module,
     variant: x.variant,
   }));
 
@@ -137,6 +145,8 @@ export function project(
       commitmentHash: s.commitment?.hash ?? null,
       oneDay: s.config.days === 1,
       paced: paced(s),
+      captains: s.status === 'lobby' ? s.config.days === 1 && !!s.config.singleDay?.captains : !!s.captains,
+      dinnerNight: s.config.days === 1 ? (s.config.singleDay?.dinnerNight ?? null) : null,
       theatre: !!s.theatre,
     },
     me: meVisible
@@ -225,6 +235,7 @@ function stepView(s: GameState, me: PlayerState | null): StepView | null {
         recruitNight: traitor ? (s.night?.recruitEnabled ?? false) : null,
         recruitOnly: traitor ? !!s.night?.recruitOnly : null,
         ended: !!s.night?.ended,
+        dinner: !!s.night?.dinner,
       };
     }
     case 'MORNING': {
@@ -247,19 +258,24 @@ function stepView(s: GameState, me: PlayerState | null): StepView | null {
       const mod = getModule(mg.module);
       const vi = me ? miniGameViewerInfo(s, me.id) : null;
       const myTeam = me ? mg.teams.find((t) => t.memberIds.includes(me.id)) : undefined;
+      const picking = mg.phase === 'trial' || mg.phase === 'captain';
+      // Until the teams are set, only the captain knows which mission it is.
+      const hidden = picking && (!me || me.id !== mg.captainId);
       return {
         kind: 'MINIGAME',
-        module: mod.id,
-        name: mod.name,
-        description: mod.description,
+        module: hidden ? null : mod.id,
+        name: hidden ? null : mod.name,
+        description: hidden ? null : mod.description,
+        captain: s.captains ? { id: mg.captainId ?? null, teamSize: mg.captainTeamSize ?? null, endsAt: mg.phase === 'captain' ? (mg.captainEndsAt ?? null) : null } : null,
+        candidates: picking ? s.players.filter(inGame).map((p) => p.id) : null,
         teams: mg.teams.map((t) => ({ id: t.id, name: t.name, memberIds: [...t.memberIds] })),
         myTeamId: myTeam?.id ?? null,
         status: mg.status,
-        phase: mg.phase === 'briefing' ? 'briefing' : 'live',
+        phase: mg.phase === 'briefing' || mg.phase === 'trial' || mg.phase === 'captain' ? mg.phase : 'live',
         briefing: briefingView(s, me, mg.briefingEndsAt ?? null),
         ordinal: s.steps.filter((x) => x.kind === 'MINIGAME' && x.idx <= st.idx).length,
         prize: isShortlistMission(s, st.idx) ? 'shortlist' : (s.config as { advantages?: { shields?: boolean } }).advantages?.shields === false ? 'none' : 'shield',
-        view: mg.phase === 'briefing' ? null : mod.playerView(mg.state, vi, mg.teams),
+        view: (mg.phase ?? 'live') === 'live' ? mod.playerView(mg.state, vi, mg.teams) : null,
         result: mg.result
           ? {
               teams: mg.result.teams.map((t) => ({ teamId: t.teamId, success: t.success, score: t.score, finishedAt: t.finishedAt ?? null })),
@@ -272,7 +288,17 @@ function stepView(s: GameState, me: PlayerState | null): StepView | null {
     case 'ENDGAME_DECISION': {
       const eg = s.endgame;
       if (!eg || eg.stepIdx !== st.idx) return null;
-      const shown = eg.revealOrder ? eg.revealOrder.slice(0, eg.revealShown ?? 0) : [];
+      // Each turned-over choice carries its player's name (older games: the choice only).
+      const named = (ids: string[]) => ids.filter((id) => eg.votes[id]).map((id) => ({ playerId: id as string | null, choice: eg.votes[id]! }));
+      const order = eg.revealVoterIds ?? null;
+      const shownCount = eg.result ? Infinity : (eg.revealShown ?? 0);
+      const revealed = order
+        ? named(order.slice(0, shownCount))
+        : eg.revealOrder
+          ? eg.revealOrder.slice(0, shownCount).map((c) => ({ playerId: null as string | null, choice: c }))
+          : eg.result
+            ? named(s.players.filter(isAlive).map((p) => p.id))
+            : [];
       return {
         kind: 'ENDGAME_DECISION',
         phase: eg.result ? 'done' : (eg.phase ?? 'voting'),
@@ -282,8 +308,8 @@ function stepView(s: GameState, me: PlayerState | null): StepView | null {
         result: eg.result ? { ...eg.result } : null,
         votingOpensAt: eg.phase === 'intro' ? (eg.votingOpensAt ?? null) : null,
         intro: eg.phase === 'intro' && paced(s) ? readyView(discussionReady(s), eligibleVoterIds(s), me) : null,
-        revealed: eg.result ? [...(eg.revealOrder ?? [])] : shown,
-        revealTotal: eg.revealOrder?.length ?? null,
+        revealed,
+        revealTotal: (eg.revealVoterIds ?? eg.revealOrder)?.length ?? null,
         alive: s.players.filter(isAlive).length,
         continued: s.extraLoops,
       };

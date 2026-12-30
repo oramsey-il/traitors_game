@@ -21,6 +21,8 @@ export const games = pgTable('games', {
   rematchOf: text('rematch_of'),
   /** sha256 of the table-screen token (public-only viewer); null until the host makes one. */
   tableTokenHash: text('table_token_hash'),
+  /** 4-digit PIN that unlocks the table screen at /table/CODE. Plain text: the table view is public-only and the host must see it again. */
+  tablePin: text('table_pin'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });

@@ -60,7 +60,7 @@ const FINAL = {
   title: 'The final round table',
   lines: [
     'This is it. The last round table before the end.',
-    'After tonight’s banishment, the endgame begins. Those who remain will choose, in secret, whether to end the game or banish again. If even one traitor is still among you when you end it, the traitors take everything.',
+    'After tonight’s banishment, the endgame begins. Those who remain will choose whether to end the game or banish again, and every choice will be revealed by name. If even one traitor is still among you when you end it, the traitors take everything.',
     'There is nowhere left to hide, and no more time to be polite. Whoever you think it is, say it now.',
   ],
 };

@@ -21,18 +21,22 @@ const headers = { 'x-platform-key': key, origin: base };
 const created = await phone.request.post(`${base}/api/games`, {
   headers,
   data: {
-    config: { name: 'The Castle', days: 1, schedule: { mode: 'player_paced' }, traitors: { count: 2 }, miniGames: { pool: ['quiz_relay', 'timeline'], shuffle: false } },
+    config: { name: 'The Castle', days: 1, schedule: { mode: 'player_paced' }, singleDay: { rounds: 2, captains: true, dinnerNight: 2 }, traitors: { count: 2 }, miniGames: { pool: ['quiz_relay', 'timeline'], shuffle: false } },
     host: { name: 'Oliver', pin: '1234', avatar: { emoji: '🦊', color: '#1d4ed8' } },
   },
 });
 if (!created.ok()) throw new Error(`create: ${await created.text()}`);
 const { code } = (await created.json()) as { code: string };
 
-const link = await phone.request.post(`${base}/api/games/${code}/table-token`, { headers, data: {} });
-const { path } = (await link.json()) as { path: string };
+// The table screen: the host reads the table PIN, the TV opens the short link and types it once.
+const pinRes = await phone.request.get(`${base}/api/games/${code}/table-pin`, { headers });
+if (!pinRes.ok()) throw new Error(`table pin: ${await pinRes.text()}`);
+const { path, pin } = (await pinRes.json()) as { path: string; pin: string };
 const tv = await (await browser.newContext({ viewport: { width: Number(w), height: Number(h) } })).newPage();
 watch(tv, 'table');
 await tv.goto(`${base}${path}`);
+await tv.locator('input[aria-label="Table PIN"]').fill(pin);
+await tv.locator('input[aria-label="Table PIN"]').waitFor({ state: 'detached' });
 await phone.goto(`${base}/g/${code}`);
 await phone.request.post(`${base}/api/dev`, { headers, data: { op: 'fill', code, count: 8 } });
 await tv.waitForTimeout(2500);
@@ -73,7 +77,7 @@ const keyOf = (s: S) => {
 
 const seen = new Set<string>();
 let n = 1;
-const phoneShots = new Set(['ROUNDTABLE-debate', 'ROUNDTABLE-voting', 'ROUNDTABLE-farewell', 'MORNING-false', 'NIGHT-true']);
+const phoneShots = new Set(['MINIGAME-trial', 'MINIGAME-captain', 'ENDGAME_DECISION-revealing', 'ROUNDTABLE-debate', 'ROUNDTABLE-voting', 'ROUNDTABLE-farewell', 'MORNING-false', 'NIGHT-true']);
 const started = Date.now();
 let lastKey = '';
 let sameSince = Date.now();
@@ -120,6 +124,13 @@ while (Date.now() - started < 14 * 60_000) {
     const target = (r.allowedTargets ?? s.players.filter((p) => p.publicStatus === 'alive').map((p) => p.id)).find((id) => id !== s.me.id);
     if (target) await act({ type: 'CastVote', round: r.round, targetId: target });
   } else if (st.kind === 'ROUNDTABLE' && st.phase === 'farewell' && (st.outcome as { banishedId: string }).banishedId === s.me.id) await act({ type: 'RevealMyRole', stepIndex: idx });
+  // The trial: the host names themselves captain, then picks a team (once each scene has been captured).
+  else if (st.kind === 'MINIGAME' && st.phase === 'trial' && Date.now() - sameSince > 5000) await host({ type: 'ChooseCaptain', stepIndex: idx, playerId: s.me.id });
+  else if (st.kind === 'MINIGAME' && st.phase === 'captain' && st.captain?.id === s.me.id && Date.now() - sameSince > 5000) {
+    const need = (st.captain.teamSize ?? 1) - 1;
+    const others = (st.candidates as string[]).filter((id) => id !== s.me.id).slice(0, need);
+    await act({ type: 'PickCaptainTeam', stepIndex: idx, memberIds: others });
+  } else if (st.kind === 'NIGHT' && st.dinner && !st.ended && Date.now() - sameSince > 7000) await host({ type: 'HostAdvance', stepIndex: idx });
   else if (st.kind === 'ENDGAME_DECISION' && st.phase === 'intro' && alive && st.intro && !st.intro.iAmReady) await act({ type: 'Ack', stepIndex: idx, stage: 'discuss' });
   else if (st.kind === 'ENDGAME_DECISION' && st.phase === 'voting' && alive && !st.myChoice) await act({ type: 'CastEndgameVote', choice: st.continued ? 'END' : 'CONTINUE' }); // banish again once, to show a secret banishment
   // Missions and nights run on a clock: jump ahead once the scene is captured. Anything stuck: the host moves it on.

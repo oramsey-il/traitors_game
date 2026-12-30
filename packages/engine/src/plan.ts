@@ -8,6 +8,8 @@ export interface PlanStep {
   module: string | null; // MINIGAME only
   variant: 'dawn' | null; // MORNING only
   recruitNight: boolean; // NIGHT only
+  /** NIGHT only: this night runs through dinner, with no clock; the host resumes the game. */
+  dinner?: boolean;
 }
 
 const step = (kind: StepKind, day: number, round: number | null = null): PlanStep => ({
@@ -53,7 +55,8 @@ function generateSingleDayPlan(config: GameConfigT, n: number, t: number): PlanS
   for (let i = 0; i < config.singleDay.openingMiniGames; i++) plan.push(step('MINIGAME', 1, 1));
   for (let round = 1; round <= r; round++) {
     if (round > 1) plan.push(step('MINIGAME', 1, round));
-    plan.push(step('ROUNDTABLE', 1, round), step('NIGHT', 1, round), { ...step('MORNING', 1, round), variant: 'dawn' });
+    const night = config.singleDay.dinnerNight === round ? { ...step('NIGHT', 1, round), dinner: true } : step('NIGHT', 1, round);
+    plan.push(step('ROUNDTABLE', 1, round), night, { ...step('MORNING', 1, round), variant: 'dawn' });
   }
   plan.push(step('MINIGAME', 1, r + 1), step('ROUNDTABLE', 1, r + 1), step('ENDGAME_DECISION', 1, r + 1));
   return plan;
@@ -68,6 +71,7 @@ function fromSpec(s: StepSpec, oneDay: boolean): PlanStep {
     module: s.kind === 'MINIGAME' && typeof cfg.module === 'string' ? cfg.module : null,
     variant: s.kind === 'MORNING' && (cfg.variant === 'dawn' || oneDay) ? 'dawn' : null,
     recruitNight: false,
+    ...(s.kind === 'NIGHT' && cfg.dinner === true ? { dinner: true } : {}),
   };
 }
 

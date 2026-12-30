@@ -195,6 +195,52 @@ describe('game through the service', () => {
     expect(view!.lair).toBeNull();
   });
 
+  it('table PIN: made at creation, unlocks only with the right PIN, a new PIN signs old screens out', async () => {
+    const { gameById, getDb } = await import('@traitors/db');
+    const row = (await gameById(await getDb(), gameId))!;
+    expect(row.tablePin).toMatch(/^\d{4}$/);
+    expect(await svc.tablePinFor(gameId)).toBe(row.tablePin);
+    const wrong = row.tablePin === '0000' ? '0001' : '0000';
+    expect(svc.unlockTable(row, wrong)).toBeNull();
+    expect(svc.unlockTable(row, '12345')).toBeNull();
+    expect(svc.unlockTable(row, '')).toBeNull();
+    const t = svc.unlockTable(row, row.tablePin!)!;
+    expect(t).toMatch(/^p\./);
+    expect(t).not.toContain(row.tablePin);
+    expect(svc.tableAccessOk(row, t)).toBe(true);
+    expect(svc.tableAccessOk(row, 'p.forged')).toBe(false);
+    expect(svc.tableAccessOk(row, null)).toBe(false);
+    // The older random link token keeps working alongside.
+    const legacy = await svc.createTableToken(gameId);
+    const row2 = (await gameById(await getDb(), gameId))!;
+    expect(svc.tableAccessOk(row2, legacy)).toBe(true);
+    expect(svc.tableAccessOk(row2, t)).toBe(true);
+    // A new PIN invalidates PIN-made tokens, and the new PIN works.
+    const fresh = await svc.regenerateTablePin(gameId);
+    expect(fresh).toMatch(/^\d{4}$/);
+    expect(fresh).not.toBe(row.tablePin);
+    const row3 = (await gameById(await getDb(), gameId))!;
+    expect(row3.tablePin).toBe(fresh);
+    expect(svc.tableAccessOk(row3, t)).toBe(false);
+    expect(svc.unlockTable(row3, row.tablePin!)).toBeNull();
+    expect(svc.tableAccessOk(row3, svc.unlockTable(row3, fresh))).toBe(true);
+    expect(svc.tableAccessOk(row3, legacy)).toBe(true);
+  });
+
+  it('table PIN: older games without one get one on first ask', async () => {
+    const { gameById, getDb, games } = await import('@traitors/db');
+    const { eq } = await import('drizzle-orm');
+    const res = await svc.createGame({ config: { name: 'Old game', days: 1 }, host: { name: 'Host', pin: '1234', avatar: AV } });
+    if (!res.ok) throw new Error(res.error);
+    const db = await getDb();
+    await db.update(games).set({ tablePin: null }).where(eq(games.id, res.gameId));
+    expect((await gameById(db, res.gameId))!.tablePin).toBeNull();
+    const pin = await svc.tablePinFor(res.gameId);
+    expect(pin).toMatch(/^\d{4}$/);
+    expect(await svc.tablePinFor(res.gameId)).toBe(pin);
+    expect((await gameById(db, res.gameId))!.tablePin).toBe(pin);
+  });
+
   it('bots can play a whole 1-day game to the finale through the service', async () => {
     const res = await svc.createGame({ config: { name: 'Bots', days: 1, rehearsal: { enabled: true, speed: 60 } }, host: { name: 'Host', pin: '1234', avatar: AV } });
     if (!res.ok) throw new Error(res.error);

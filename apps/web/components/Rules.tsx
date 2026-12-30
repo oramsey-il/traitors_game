@@ -16,8 +16,15 @@ export function RulesText({ s }: { s: ViewerState }) {
         pick them that night, they survive. Nobody else is told who has it, and the morning just says nobody died. You can’t see what teammates pick, so talk in team
         chat, and remember a traitor on your team may steer you wrong.
       </p>
+      {s.game.captains ? (
+        <p>
+          <b className="text-gold">The trial.</b> Before each mission the host runs a challenge in the room and names the winner on their phone. The winner becomes{' '}
+          <b>captain</b>: only they are told what the mission is, and they pick their own team (any places they don’t fill in 3 minutes are filled at random). Everyone else is
+          split into the other teams at random.
+        </p>
+      ) : null}
       <p>
-        <b className="text-gold">The murder shortlist.</b> Once a game (after the 3rd mission, or the last mission before the final night in a short game), the winning team gets no
+        <b className="text-gold">The murder shortlist.</b> Once a game (after the 3rd mission, or the last mission before the final night in a shorter game), the winning team gets no
         shield. Instead they agree three names in their team chat. That night, after the round table, the traitors must murder one of those three, and shields don’t count. If no
         team reaches the target, the highest-scoring team chooses.
       </p>
@@ -31,6 +38,13 @@ export function RulesText({ s }: { s: ViewerState }) {
         <b className="text-gold">Night.</b> The traitors choose someone to murder. They must all agree, or nobody dies. A murdered player’s role stays secret. The public chat is
         closed at night.{s.game.paced ? ' The night lasts a fixed time; then everyone taps “I’m ready for the next day”.' : ''} In the morning everyone arrives for breakfast one by one, and
         the news follows.
+        {s.game.dinnerNight ? (
+          <>
+            {' '}
+            <b>Night {s.game.dinnerNight} runs through dinner:</b> there’s no clock, the traitors can act at any point during the meal, and the host resumes the game when dinner is
+            over.
+          </>
+        ) : null}
       </p>
       <p>
         <b className="text-gold">Recruitment.</b> If a banishment leaves only one traitor before the endgame, that night the last traitor must recruit instead of murdering. The
@@ -39,7 +53,7 @@ export function RulesText({ s }: { s: ViewerState }) {
         there is no recruitment.
       </p>
       <p>
-        <b className="text-gold">The endgame.</b> After the final round table, everyone still in chooses in secret: “End the game” or “Banish again”. The game ends only if every one of
+        <b className="text-gold">The endgame.</b> After the final round table, everyone still in chooses “End the game” or “Banish again”. Choices are hidden until the vote closes, then revealed by name: a green flame for “End the game”, a red flame for “Banish again”. The game ends only if every one of
         you chooses to end it; then every role is revealed. If any traitor is still in, the traitors win; if none are left, the Faithful win. If anyone chooses to banish again,
         you go back to the round table and then decide again. In the endgame the banished don’t reveal their roles, and the game never ends by itself, even when the last traitor
         has gone. When only two remain, the game ends automatically. The choices are shown one by one, but never who made them.

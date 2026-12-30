@@ -10,6 +10,8 @@ import { Avatar, Card, PlayerPicker, RoleBadge, Title, toast } from './ui';
 import { MissionBody } from './Missions';
 import { MissionBriefing, RoundtableBriefing } from './Briefings';
 import { ShortlistCard } from './Shortlist';
+import { CaptainTrial } from './Captain';
+import { Flame } from './Flame';
 import { GateBar, ReadyPanel } from './Ready';
 import type { MiniGameStepView } from '@traitors/shared';
 
@@ -53,6 +55,7 @@ export function StepCard({ s, g, openChannel, openDiary }: { s: ViewerState; g: 
             );
           case 'MINIGAME': {
             const openTeamChat = () => step.myTeamId && openChannel(`team:${step.myTeamId}`);
+            if (step.phase === 'trial' || step.phase === 'captain') return <CaptainTrial s={s} step={step} g={g} />;
             if (step.phase === 'briefing') return <MissionBriefing s={s} step={step} g={g} openTeamChat={openTeamChat} />;
             return (
               <Card>
@@ -86,7 +89,7 @@ const PERCENT_MISSIONS = new Set(['quiz_relay', 'atlas_relay', 'history_relay', 
 
 function MissionResult({ step }: { step: MiniGameStepView }) {
   const r = step.result!;
-  const unit = PERCENT_MISSIONS.has(step.module) ? '%' : ' pts';
+  const unit = PERCENT_MISSIONS.has(step.module ?? '') ? '%' : ' pts';
   const team = (id: string) => step.teams.find((t) => t.id === id)?.name ?? '?';
   const score = (id: string) => r.teams.find((t) => t.teamId === id)?.score ?? 0;
   const winner = r.winnerTeamId;
@@ -596,18 +599,24 @@ function Endgame({ s, eg, g }: { s: ViewerState; eg: EndgameView; g: GameHook })
 
       {eg.phase === 'revealing' || eg.phase === 'done' ? (
         <div className="mt-2">
-          <p className="text-center text-sm text-muted">{eg.phase === 'revealing' ? 'The choices, one by one. Nobody will know who chose what.' : 'Every choice, in no particular order.'}</p>
-          <div className="mt-3 flex flex-wrap justify-center gap-2">
-            {Array.from({ length: eg.revealTotal ?? 0 }, (_, i) => {
+          <p className="text-center text-sm text-muted">
+            {eg.phase === 'revealing' ? 'Each choice is turned over, one by one, with its name.' : 'Every choice.'} <span className="whitespace-nowrap">🟢 end the game</span> ·{' '}
+            <span className="whitespace-nowrap">🔴 banish again</span>
+          </p>
+          <div className="mt-3 grid grid-cols-3 gap-2">
+            {Array.from({ length: Math.max(eg.revealTotal ?? 0, eg.revealed.length) }, (_, i) => {
               const c = eg.revealed[i];
+              const p = c?.playerId ? s.players.find((x) => x.id === c.playerId) : undefined;
               return (
                 <div
                   key={i}
-                  className={`flip-in flex h-16 w-20 items-center justify-center rounded-lg border text-center text-xs font-bold uppercase leading-tight ${
-                    c === 'END' ? 'border-gold bg-gold/20 text-gold' : c === 'CONTINUE' ? 'border-traitor bg-traitor/20 text-traitor' : 'border-white/15 bg-black/40 text-muted'
+                  className={`flip-in flex min-h-[96px] flex-col items-center justify-center gap-1 rounded-xl border p-2 text-center ${
+                    c?.choice === 'END' ? 'border-green-500/60 bg-green-500/10' : c?.choice === 'CONTINUE' ? 'border-traitor bg-traitor/15' : 'border-white/15 bg-black/40'
                   }`}
                 >
-                  {c ? label(c) : '?'}
+                  <Flame choice={c?.choice ?? null} size={30} />
+                  {p ? <span className="line-clamp-1 text-sm">{p.name}</span> : null}
+                  <span className="text-[11px] uppercase tracking-wide text-muted">{c ? label(c.choice) : '?'}</span>
                 </div>
               );
             })}
@@ -634,7 +643,10 @@ function Endgame({ s, eg, g }: { s: ViewerState; eg: EndgameView; g: GameHook })
 function EndgameRules() {
   return (
     <div className="mb-2 flex flex-col gap-2 rounded-xl bg-black/30 p-3 text-sm leading-relaxed">
-      <p>Each of you now chooses, in secret: <b>End the game</b> or <b>Banish again</b>.</p>
+      <p>
+        Each of you now chooses: <b>End the game</b> or <b>Banish again</b>. Nobody sees your choice while the vote is open. When it closes, every choice is revealed{' '}
+        <b>by name</b>: a green flame 🟢 for “End the game”, a red flame 🔴 for “Banish again”.
+      </p>
       <p>
         <b>If every one of you chooses to end</b>, the game is over and every role is revealed. No traitors left: the Faithful win. Even one traitor left: the traitors win, and
         take it all.

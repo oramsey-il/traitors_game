@@ -47,3 +47,8 @@ export async function verifyPin(pin: string, stored: string): Promise<boolean> {
   const key = await scrypt(pin, Buffer.from(saltB64, 'base64'), expected.length, SCRYPT);
   return key.length === expected.length && timingSafeEqual(key, expected);
 }
+
+/** A 4-digit table-screen PIN, 0000 to 9999, from the CSPRNG. */
+export function newTablePin(): string {
+  return String(randomInt(0, 10_000)).padStart(4, '0');
+}

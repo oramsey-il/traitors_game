@@ -1,8 +1,8 @@
 import { deletePlayerSessions, getDb, insertSession, playerByName, recordPinFailure, sessionByTokenHash, sessionsForPlayer, setPin, touchSession, deleteSession, playerById } from '@traitors/db';
-import { timingSafeEqual } from 'node:crypto';
-import { setTableTokenHash } from '@traitors/db/host-repo';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { ensureTablePin, setTableTokenHash, setTablePin } from '@traitors/db/host-repo';
 import { clock } from './clock';
-import { newToken, sha256, uuidv7, verifyPin, hashPin } from './crypto';
+import { newTablePin, newToken, sha256, uuidv7, verifyPin, hashPin } from './crypto';
 
 export const MAX_PIN_ATTEMPTS = 5;
 export const LOCK_MS = 5 * 60_000;
@@ -95,4 +95,63 @@ export function tableTokenOk(storedHash: string | null, token: string | null | u
   const a = Buffer.from(sha256(token));
   const b = Buffer.from(storedHash);
   return a.length === b.length && timingSafeEqual(a, b);
+}
+
+// ---------------------------------------------------------------------------
+// Table PIN: the short link /table/CODE is unlocked with the game's 4-digit
+// table PIN. Unlocking returns a token `p.<hmac>` where the HMAC covers the
+// game id and the current PIN, keyed by a sub-key of PLATFORM_KEY. Nothing is
+// stored per device, and a new PIN invalidates every PIN-made token. Callers
+// must rate-limit wrong PINs (4 digits is a small space).
+// ---------------------------------------------------------------------------
+
+const TABLE_PIN_PREFIX = 'p.';
+const gk = globalThis as unknown as { __traitorsTableKey?: Buffer };
+
+/** The HMAC key for table tokens, derived from PLATFORM_KEY (never returned or logged). */
+function tableKey(): Buffer {
+  const platform = process.env.PLATFORM_KEY;
+  if (platform) return createHmac('sha256', platform).update('traitors/table-screen/v1').digest();
+  // Without a platform key (local dev, tests): a per-process key, so table screens re-enter the PIN after a restart.
+  return (gk.__traitorsTableKey ??= randomBytes(32));
+}
+
+function tablePinToken(gameId: string, pin: string): string {
+  return TABLE_PIN_PREFIX + createHmac('sha256', tableKey()).update(`${gameId}:${pin}`).digest('base64url');
+}
+
+function sameString(a: string, b: string): boolean {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+/** The game's table PIN, made now if it has none (games created before table PINs). */
+export async function tablePinFor(gameId: string): Promise<string> {
+  const pin = await ensureTablePin(await getDb(), gameId, newTablePin());
+  if (!pin) throw new Error('Game not found');
+  return pin;
+}
+
+/** A new table PIN; every table screen unlocked with the old one is signed out. */
+export async function regenerateTablePin(gameId: string): Promise<string> {
+  let pin = newTablePin();
+  const db = await getDb();
+  const old = await ensureTablePin(db, gameId, pin);
+  while (pin === old) pin = newTablePin();
+  await setTablePin(db, gameId, pin);
+  return pin;
+}
+
+/** Check a typed table PIN (constant-time); the table token on success, else null. */
+export function unlockTable(game: { id: string; tablePin: string | null }, pin: string): string | null {
+  if (!game.tablePin || !/^\d{4}$/.test(pin)) return null;
+  return sameString(pin, game.tablePin) ? tablePinToken(game.id, game.tablePin) : null;
+}
+
+/** Whether `token` opens this game's table screen: a PIN-made token, or the older random link token. */
+export function tableAccessOk(game: { id: string; tablePin: string | null; tableTokenHash: string | null }, token: string | null | undefined): boolean {
+  if (!token || token.length > 100) return false;
+  if (token.startsWith(TABLE_PIN_PREFIX)) return !!game.tablePin && sameString(token, tablePinToken(game.id, game.tablePin));
+  return tableTokenOk(game.tableTokenHash, token);
 }

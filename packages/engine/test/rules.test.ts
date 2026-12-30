@@ -178,9 +178,9 @@ describe('night', () => {
     h.run({ type: 'SubmitNightPick', actorId: t1!, kind: 'murder', targetId: f1! });
     h.run({ type: 'SubmitNightPick', actorId: t2!, kind: 'murder', targetId: f1! });
     expect(h.step.kind).toBe('NIGHT');
-    h.tick(5 * 60_000);
+    h.tick(7 * 60_000);
     expect(h.step.kind).toBe('NIGHT');
-    h.tick(2 * 60_000);
+    h.tick(2 * 60_000); // nights last 8 minutes
     expect(h.step.kind).toBe('MORNING');
   });
 

@@ -68,6 +68,11 @@ export const EVENT_TYPES = {
   ACK_PROGRESS: 'public',
   BRIEFING_ENDED: 'public',
   SHORTLIST_STARTED: 'public',
+  TRIAL_STARTED: 'public',
+  CAPTAIN_CHOSEN: 'public',
+  CAPTAIN_BRIEFED: 'players',
+  CAPTAIN_TEAM_PICKED: 'public',
+  DINNER_STARTED: 'public',
   SHORTLIST_PICK: 'players',
   SHORTLIST_SET: 'public',
   CHAT_MESSAGE: 'any',
@@ -249,6 +254,8 @@ export interface NightView {
   recruitOnly: boolean | null;
   /** Player-paced games: the night is over; waiting for everyone to be ready for the next day. */
   ended: boolean;
+  /** The dinner night: no clock; the host resumes the game after dinner. */
+  dinner: boolean;
 }
 
 export interface MorningView {
@@ -265,13 +272,18 @@ export interface MorningView {
 
 export interface MiniGameStepView {
   kind: 'MINIGAME';
-  module: string;
-  name: string;
-  description: string;
+  /** null while the captain is being chosen and picking (except for the captain, who is told in advance). */
+  module: string | null;
+  name: string | null;
+  description: string | null;
+  /** Captain games: the trial's winner, their team's size (them included), and when their pick closes. */
+  captain: { id: string | null; teamSize: number | null; endsAt: string | null } | null;
+  /** During the trial and the captain's pick: everyone who can be chosen. */
+  candidates: string[] | null;
   teams: Array<{ id: string; name: string; memberIds: string[] }>;
   myTeamId: string | null;
   status: 'active' | 'done';
-  phase: 'briefing' | 'live';
+  phase: 'trial' | 'captain' | 'briefing' | 'live';
   briefing: BriefingView | null;
   /** 1 for the first mission of the game, and so on. */
   ordinal: number;
@@ -301,7 +313,7 @@ export interface EndgameView {
   /** Player-paced games: who is ready to vote. */
   intro: ReadyView | null;
   /** The choices turned over so far (no names), and how many there are. */
-  revealed: Array<'END' | 'CONTINUE'>;
+  revealed: Array<{ playerId: string | null; choice: 'END' | 'CONTINUE' }>;
   revealTotal: number | null;
   alive: number;
   /** How many times the players have already voted to continue. */
@@ -432,6 +444,10 @@ export interface ViewerState {
     paced: boolean;
     /** Discussion, farewell reveals and staged mornings are on. */
     theatre: boolean;
+    /** A captain trial comes before each mission. */
+    captains: boolean;
+    /** Which night (1 = the first) runs through dinner, or null. */
+    dinnerNight: number | null;
   };
   me: {
     id: string;
@@ -486,6 +502,7 @@ export const PlayerActionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('CastEndgameVote'), choice: z.enum(['END', 'CONTINUE']) }),
   z.object({ type: z.literal('MiniGameAction'), action: z.unknown() }),
   z.object({ type: z.literal('SubmitShortlist'), targetIds: z.array(z.string().max(64)).max(3) }),
+  z.object({ type: z.literal('PickCaptainTeam'), stepIndex: z.number().int(), memberIds: z.array(z.string().max(64)).max(20) }),
 ]);
 export type PlayerAction = z.infer<typeof PlayerActionSchema>;
 
@@ -497,6 +514,7 @@ export const HostActionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('EditConfig'), config: z.unknown() }),
   z.object({ type: z.literal('StartGame') }),
   z.object({ type: z.literal('HostAdvance'), stepIndex: z.number().int() }),
+  z.object({ type: z.literal('ChooseCaptain'), stepIndex: z.number().int(), playerId: z.string().max(64).nullable() }),
   z.object({ type: z.literal('HostExtend'), minutes: z.number().int().min(1).max(24 * 60) }),
   z.object({ type: z.literal('HostPause') }),
   z.object({ type: z.literal('HostResume') }),

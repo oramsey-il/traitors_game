@@ -68,6 +68,8 @@ export interface NightState {
    * ready. The murder itself happens when the day begins, so nothing gives it away before breakfast.
    */
   ended?: boolean;
+  /** The dinner night: no clock; it ends when the host resumes the game. */
+  dinner?: boolean;
   picks: { murder: Record<string, string | null>; recruit: Record<string, string | null> };
 }
 
@@ -106,8 +108,10 @@ export interface EndgameState {
   phase?: 'intro' | 'voting' | 'revealing';
   /** Timed games: when the explanation gives way to the vote. */
   votingOpensAt?: string | null;
-  /** The choices in a shuffled order, with no names, turned over one at a time. */
+  /** Older games: the choices in a shuffled order, with no names, turned over one at a time. */
   revealOrder?: Array<'END' | 'CONTINUE'>;
+  /** The voters in a shuffled order: each one's name and choice is turned over in turn (secret until shown). */
+  revealVoterIds?: string[];
   revealShown?: number;
   revealNextAt?: string | null;
 }
@@ -138,8 +142,16 @@ export interface MiniGameRun {
   state: unknown;
   teams: Team[];
   status: 'active' | 'done';
-  /** 'briefing': teams are drawn and shown, the module has not been set up yet (state is null). Missing = live (older games). */
-  phase?: 'briefing' | 'live';
+  /**
+   * 'trial': the host is running the in-person trial (no teams yet). 'captain': its winner, who alone
+   * knows the mission, is picking a team. 'briefing': teams are drawn and shown, the module has not
+   * been set up yet (state is null). Missing = live (older games).
+   */
+  phase?: 'trial' | 'captain' | 'briefing' | 'live';
+  /** Captain games: the trial's winner (public), how many players their team holds (them included), and their deadline. */
+  captainId?: string | null;
+  captainTeamSize?: number;
+  captainEndsAt?: string | null;
   /** Scheduled games only: when the briefing ends by itself. */
   briefingEndsAt?: string | null;
   result: {
@@ -223,6 +235,8 @@ export interface GameState {
   usedContent?: string[];
   /** Games created with launch pages (briefings) before each mission and round table. */
   briefings?: boolean;
+  /** Games created with captain trials before each mission (fixed at start). */
+  captains?: boolean;
   /** The murder shortlist: the winning team of one mission names three players; that night only they can be murdered. */
   shortlist?: ShortlistState | null;
   /** Secret missions, private to their holders. */

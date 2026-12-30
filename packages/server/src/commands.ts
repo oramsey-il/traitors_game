@@ -21,7 +21,7 @@ import type { Audience, Avatar, ChatReplyRef, EngineEvent, StoredEvent } from '@
 import { bus } from './bus';
 import { pushForEvents } from './push';
 import { clock } from './clock';
-import { cryptoRng, hashPin, newGameCode, sha256, uuidv7 } from './crypto';
+import { cryptoRng, hashPin, newGameCode, newTablePin, sha256, uuidv7 } from './crypto';
 
 export type ServiceResult<T = object> = ({ ok: true } & T) | { ok: false; error: string; status: number };
 
@@ -163,7 +163,7 @@ export async function createGame(input: {
   }
   const pinHash = input.host.pinHash ?? (await hashPin(input.host.pin ?? ''));
   await db.transaction(async (tx) => {
-    await tx.insert(games).values({ id: gameId, code, name: state.name, status: 'lobby', seq: 1, createdAt: now, updatedAt: now });
+    await tx.insert(games).values({ id: gameId, code, name: state.name, status: 'lobby', seq: 1, tablePin: newTablePin(), createdAt: now, updatedAt: now });
     await insertState(tx, gameId, state);
     await insertPlayer(tx, {
       id: hostPlayerId,
@@ -271,7 +271,7 @@ function systemMessages(state: GameState, events: EngineEvent[]): NonNullable<Mu
     const p = e.payload;
     switch (e.type) {
       case 'GAME_STARTED':
-        out.push(`The game has begun. ${p.playerCount} players, ${p.traitorCount} traitor${p.traitorCount === 1 ? '' : 's'} among you.`);
+        out.push(`The game has begun. ${p.playerCount} players, and there are traitors among you.`);
         break;
       case 'STEP_OPENED': {
         const label = stepLabel({ kind: p.kind as never, variant: p.variant as string | null });

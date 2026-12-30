@@ -82,12 +82,17 @@ export function MissionBriefing({ s, step, g, openTeamChat }: { s: ViewerState; 
     <Card className="border-gold/50">
       <p className="text-xs uppercase tracking-[0.3em] text-gold">Mission {step.ordinal}</p>
       <Title sub="Read the briefing, then tap “I’m ready”.">{step.name}</Title>
+      {step.captain?.id ? (
+        <p className="-mt-1 mb-2 text-sm text-muted">
+          👑 Captain: <b className="text-stone-200">{s.players.find((p) => p.id === step.captain!.id)?.name}</b>, who won the trial and picked their own team. The other teams were drawn at random.
+        </p>
+      ) : null}
 
       <Section icon="📜" title="How it works">
         {step.description}
       </Section>
 
-      {INDIVIDUAL.has(step.module) ? (
+      {INDIVIDUAL.has(step.module ?? '') ? (
         <Section icon="🤝" title="How your team wins">
           <p>
             Everyone answers for themselves, and <b>every right answer adds to your team’s score</b>. Nobody can see anyone else’s answers. The team’s advantage is the team
@@ -153,7 +158,7 @@ export function MissionBriefing({ s, step, g, openTeamChat }: { s: ViewerState; 
         )}
         <p className="mt-2 text-muted">
           A team succeeds by reaching the mission’s target
-          {TARGET_PERCENT[step.module] ? <> (<b className="text-stone-200">{TARGET_PERCENT[step.module]}%</b> of everything it could score)</> : null}. The best-scoring successful team wins. If teams tie on points, the team that <b className="text-stone-200">finished first</b> wins. If they finished at the same moment, it’s drawn at random.
+          {TARGET_PERCENT[step.module ?? ''] ? <> (<b className="text-stone-200">{TARGET_PERCENT[step.module ?? '']}%</b> of everything it could score)</> : null}. The best-scoring successful team wins. If teams tie on points, the team that <b className="text-stone-200">finished first</b> wins. If they finished at the same moment, it’s drawn at random.
         </p>
       </Section>
 
@@ -217,7 +222,7 @@ export function RoundtableBriefing({ s, rt, g }: { s: ViewerState; rt: Roundtabl
         {rt.endgameNext ? (
           <Section icon="⚖️" title="After this: the endgame">
             <p>
-              Once someone is banished, the endgame begins. Everyone still in chooses, in secret: <b>End the game</b> or <b>Banish again</b>. The game ends only if <b>every</b> one
+              Once someone is banished, the endgame begins. Everyone still in chooses <b>End the game</b> or <b>Banish again</b>, and each choice is then revealed by name. The game ends only if <b>every</b> one
               of you chooses to end it. Then every role is revealed: if no traitors are left, the Faithful win. If even one traitor is left, the traitors win.
             </p>
             <p className="mt-1">

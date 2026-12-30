@@ -2,7 +2,7 @@ import type { Avatar, EngineEvent, EventType, HostAction, PlayerAction } from '@
 import { type GameConfigT, maxTraitors, parseConfig, traitorCountFor } from './config';
 import { getModule, AVAILABLE_MODULES } from './minigames/registry';
 import { shuffle as shuffleList } from './rng';
-import { partition } from './minigames/teams';
+import { partition, partitionWithCaptain, teamCount } from './minigames/teams';
 import type { Participant, ViewerInfo } from './minigames/types';
 import { type PlanStep, checkViability, generatePlan, validatePlan } from './plan';
 import { type Rng, pick, randomHex, shuffle } from './rng';
@@ -14,6 +14,7 @@ import {
   type SecretTask,
   type SecretTaskKind,
   type StepState,
+  type Team,
   type VoteRound,
   aliveFaithfulIds,
   alivePlayers,
@@ -299,6 +300,11 @@ function handle(s: GameState, cmd: Command, ctx: Ctx, out: EngineEvent[]) {
       em.pub('STEP_EXTENDED', { stepIndex: s.stepIndex, closesAt: s.stepClosesAt });
       return;
     }
+    case 'ChooseCaptain':
+      requireHost(a);
+      requireRunning(s);
+      if (cmd.stepIndex !== s.stepIndex) return;
+      return chooseCaptain(s, cmd.playerId, ctx, em);
     case 'HostAdvance': {
       requireHost(a);
       requireRunning(s);
@@ -369,6 +375,10 @@ function handle(s: GameState, cmd: Command, ctx: Ctx, out: EngineEvent[]) {
       if (cmd.stepIndex !== s.stepIndex) return;
       if (s.roundtable?.phase !== 'farewell' || s.roundtable.outcome?.banishedId !== a.id) fail('There is nothing to reveal.');
       return revealBanishedRole(s, ctx, em, 'player');
+    case 'PickCaptainTeam':
+      requireRunning(s);
+      if (cmd.stepIndex !== s.stepIndex) return;
+      return pickCaptainTeam(s, a, cmd.memberIds, ctx, em);
     case 'SubmitShortlist':
       requireRunning(s);
       return submitShortlist(s, a, cmd.targetIds, em);
@@ -471,10 +481,12 @@ function startGame(s: GameState, ctx: Ctx, em: Emitter) {
   s.status = 'running';
   s.startedAt = ctx.now.toISOString();
   s.briefings = s.config.briefings !== false;
+  s.captains = s.config.days === 1 && !!s.config.singleDay?.captains;
   s.theatre = s.config.theatre !== false;
   s.startDate = s.config.schedule.startDate ?? localDate(ctx.now, s.config.schedule.timezone);
 
-  em.pub('GAME_STARTED', { playerCount: n, traitorCount: t, commitment: s.commitment.hash });
+  // The traitor count stays secret (only the host sees a fixed count in the lobby).
+  em.pub('GAME_STARTED', { playerCount: n, commitment: s.commitment.hash });
   for (const p of approved) em.players('ROLE_ASSIGNED', [p.id], { role: s.roles[p.id]!.role });
   em.traitors('TRAITORS_REVEALED_TO_TRAITORS', { traitorIds: [...traitorIds] });
   planSecretMissions(s, ctx);
@@ -512,7 +524,8 @@ function openStep(s: GameState, idx: number, ctx: Ctx, em: Emitter): void {
     day: st.day,
     round: st.round,
     variant: st.variant,
-    module: st.module,
+    // Captain games: only the trial's winner learns the mission before the teams are set.
+    module: s.captains && st.kind === 'MINIGAME' ? null : st.module,
     closesAt: s.stepClosesAt,
   });
 
@@ -547,8 +560,16 @@ function openStep(s: GameState, idx: number, ctx: Ctx, em: Emitter): void {
           stepIdx: idx,
           recruitEnabled: forced || (st.recruitNight && s.config.recruitment.mode !== 'off'),
           ...(forced ? { recruitOnly: true } : {}),
+          ...(st.dinner ? { dinner: true } : {}),
           picks: { murder: {}, recruit: {} },
         };
+      }
+      if (st.dinner) {
+        // Dinner: no clock. The traitors can act at any point; the host resumes the game when dinner is over.
+        s.stepClosesAt = null;
+        em.pub('DINNER_STARTED', { stepIndex: idx });
+        syncBuzz(s, ctx, em, 'night', 'Dinner is served. Night has fallen.');
+        break;
       }
       syncBuzz(s, ctx, em, 'night', 'Night falls.');
       break;
@@ -632,6 +653,10 @@ function hostAdvance(s: GameState, ctx: Ctx, em: Emitter) {
   const st = currentStep(s);
   if (!st) return;
   if (inBriefing(s)) return endBriefing(s, ctx, em, 'host');
+  if (st.kind === 'MINIGAME' && s.minigame?.stepIdx === st.idx) {
+    if (s.minigame.phase === 'trial') return chooseCaptain(s, null, ctx, em);
+    if (s.minigame.phase === 'captain') return settleCaptainTeam(s, [], 'random', ctx, em);
+  }
   if (st.kind === 'ROUNDTABLE' && s.roundtable) {
     const rt = s.roundtable;
     switch (rt.phase) {
@@ -665,6 +690,9 @@ export function advanceLabel(s: GameState): string | null {
   const st = currentStep(s);
   if (!st) return null;
   if (inBriefing(s)) return st.kind === 'MINIGAME' ? 'Start the mission now' : 'Start the round table now';
+  if (st.kind === 'MINIGAME' && s.minigame?.stepIdx === st.idx && s.minigame.phase === 'trial') return 'Skip the trial (random teams)';
+  if (st.kind === 'MINIGAME' && s.minigame?.stepIdx === st.idx && s.minigame.phase === 'captain') return 'Fill the captain’s team at random';
+  if (st.kind === 'NIGHT' && s.night?.stepIdx === st.idx && s.night.dinner && !s.night.ended) return 'Dinner’s over: resume the game';
   if (st.kind === 'ROUNDTABLE' && s.roundtable) {
     return { briefing: null, debate: 'Open voting', voting: 'Close voting', awaiting_reveal: 'Start the reveal', revealing: null, farewell: 'Reveal their role now', done: 'Continue to the next step' }[
       s.roundtable.phase
@@ -688,6 +716,7 @@ function shiftTimers(s: GameState, delta: number) {
   }
   if (s.morning?.announceAt) s.morning.announceAt = shift(s.morning.announceAt);
   if (s.minigame?.briefingEndsAt) s.minigame.briefingEndsAt = shift(s.minigame.briefingEndsAt);
+  if (s.minigame?.captainEndsAt) s.minigame.captainEndsAt = shift(s.minigame.captainEndsAt);
   if (s.endgame) {
     if (s.endgame.votingOpensAt) s.endgame.votingOpensAt = shift(s.endgame.votingOpensAt);
     if (s.endgame.revealNextAt) s.endgame.revealNextAt = shift(s.endgame.revealNextAt);
@@ -1856,10 +1885,10 @@ function closeEndgame(s: GameState, ctx: Ctx, em: Emitter) {
   if (eg.phase === undefined || !s.theatre) return settleEndgame(s, ctx, em);
   if (eg.phase === 'revealing') return;
   const alive = new Set(alivePlayers(s).map((p) => p.id));
-  const cast = Object.entries(eg.votes).filter(([id]) => alive.has(id)).map(([, c]) => c);
+  const cast = Object.keys(eg.votes).filter((id) => alive.has(id));
   eg.phase = 'revealing';
   eg.votingOpensAt = null;
-  eg.revealOrder = shuffle(cast, ctx.rng);
+  eg.revealVoterIds = shuffle(cast, ctx.rng);
   eg.revealShown = 0;
   eg.revealNextAt = new Date(ctx.now.getTime() + ENDGAME_REVEAL_LEAD_MS).toISOString();
   em.pub('ENDGAME_REVEAL_STARTED', { stepIndex: eg.stepIdx, total: cast.length });
@@ -1871,11 +1900,14 @@ function tickEndgameReveal(s: GameState, ctx: Ctx, em: Emitter) {
   const eg = s.endgame;
   let guard = 0;
   while (eg && eg.phase === 'revealing' && !eg.result && eg.revealNextAt && ctx.now.getTime() >= new Date(eg.revealNextAt).getTime() && guard++ < 100) {
-    const order = eg.revealOrder ?? [];
+    const order = eg.revealVoterIds ?? eg.revealOrder ?? [];
     const shown = eg.revealShown ?? 0;
     if (shown < order.length) {
       eg.revealShown = shown + 1;
-      em.pub('ENDGAME_CHOICE_REVEALED', { index: shown + 1, total: order.length, choice: order[shown]! });
+      const next = order[shown]!;
+      // Each player's name and choice is turned over in turn (older games: choices only).
+      if (eg.revealVoterIds) em.pub('ENDGAME_CHOICE_REVEALED', { index: shown + 1, total: order.length, playerId: next, choice: eg.votes[next] ?? null });
+      else em.pub('ENDGAME_CHOICE_REVEALED', { index: shown + 1, total: order.length, choice: next });
       eg.revealNextAt = new Date(new Date(eg.revealNextAt).getTime() + ENDGAME_REVEAL_MS).toISOString();
     } else {
       eg.revealNextAt = null;
@@ -1887,7 +1919,8 @@ function tickEndgameReveal(s: GameState, ctx: Ctx, em: Emitter) {
 function settleEndgame(s: GameState, ctx: Ctx, em: Emitter) {
   const eg = s.endgame!;
   if (eg.result) return;
-  if (eg.revealOrder) eg.revealShown = eg.revealOrder.length;
+  const order = eg.revealVoterIds ?? eg.revealOrder;
+  if (order) eg.revealShown = order.length;
   eg.revealNextAt = null;
   const eligible = eligibleVoterIds(s);
   const alive = alivePlayers(s).map((p) => p.id);
@@ -1895,7 +1928,9 @@ function settleEndgame(s: GameState, ctx: Ctx, em: Emitter) {
   const cont = alive.filter((id) => eg.votes[id] === 'CONTINUE').length;
   const decision = eligible.every((id) => eg.votes[id] === 'END') && cont === 0 ? 'end' : 'continue';
   eg.result = { end, cont, decision };
-  em.pub('ENDGAME_RESULT', { end, cont, decision });
+  // Everyone's choice is public once the vote is settled.
+  const choices = alive.filter((id) => eg.votes[id]).map((id) => ({ playerId: id, choice: eg.votes[id]! }));
+  em.pub('ENDGAME_RESULT', { end, cont, decision, choices });
   bumpDeadline(s, ctx, 30_000);
 }
 
@@ -1916,16 +1951,102 @@ export function miniGameViewerInfo(s: GameState, playerId: string): ViewerInfo |
 
 function startMinigame(s: GameState, st: StepState, ctx: Ctx, em: Emitter) {
   const mod = getModule(st.module ?? 'vault');
-  const participants: Participant[] = s.players.filter(inGame).map((p) => ({ ...viewerInfo(s, p), name: p.name }));
+  if (s.captains) {
+    // The host runs an in-person trial first; no teams and no clock until its winner has picked a team.
+    s.minigame = { stepIdx: st.idx, module: mod.id, state: null, teams: [], status: 'active', phase: 'trial', captainId: null, result: null };
+    s.stepClosesAt = null;
+    em.pub('TRIAL_STARTED', { stepIndex: st.idx });
+    syncBuzz(s, ctx, em, 'trial', 'The trial begins.');
+    return;
+  }
+  beginMission(s, st, drawTeams(s, ctx, null), ctx, em);
+}
+
+const teamOpts = (s: GameState) => ({ target: s.config.miniGames.teamSize.target, min: s.config.miniGames.teamSize.min, placement: s.config.miniGames.traitorPlacement });
+
+function missionParticipants(s: GameState): Participant[] {
+  return s.players.filter(inGame).map((p) => ({ ...viewerInfo(s, p), name: p.name }));
+}
+
+/** Draw the teams. With a captain's team, the rest of the players are split at random into the remaining teams. */
+function drawTeams(s: GameState, ctx: Ctx, captainTeam: string[] | null): Team[] {
+  const participants = missionParticipants(s);
   const saboteurs = participants.filter((p) => p.canSabotage).map((p) => p.playerId);
-  const teams = partition(
-    participants.map((p) => p.playerId),
-    saboteurs,
-    { target: s.config.miniGames.teamSize.target, min: s.config.miniGames.teamSize.min, placement: s.config.miniGames.traitorPlacement },
+  const ids = participants.map((p) => p.playerId);
+  if (!captainTeam) return partition(ids, saboteurs, teamOpts(s), ctx.rng, () => nextId(s, 't'));
+  return partitionWithCaptain(ids, saboteurs, captainTeam, teamOpts(s), ctx.rng, () => nextId(s, 't'));
+}
+
+/** How many players the captain's team holds (the captain included): the size of the largest team. */
+function captainTeamSize(s: GameState): number {
+  const n = missionParticipants(s).length;
+  const k = teamCount(n, s.config.miniGames.teamSize.target, s.config.miniGames.teamSize.min);
+  return k <= 1 ? n : Math.ceil(n / k);
+}
+
+const CAPTAIN_PICK_MS = 3 * 60_000;
+
+/** The host names the trial's winner (or nobody: the teams are drawn at random). */
+function chooseCaptain(s: GameState, playerId: string | null, ctx: Ctx, em: Emitter) {
+  const st = currentStep(s);
+  const mg = s.minigame;
+  if (st?.kind !== 'MINIGAME' || !mg || mg.stepIdx !== st.idx || mg.phase !== 'trial') fail('There is no trial to judge right now.');
+  if (playerId === null) {
+    em.pub('CAPTAIN_CHOSEN', { stepIndex: st!.idx, captainId: null });
+    return beginMission(s, st!, drawTeams(s, ctx, null), ctx, em);
+  }
+  const p = player(s, playerId);
+  if (!p || !inGame(p)) fail('Choose someone who is still in the game.', 400);
+  const size = captainTeamSize(s);
+  mg!.captainId = p!.id;
+  mg!.captainTeamSize = size;
+  em.pub('CAPTAIN_CHOSEN', { stepIndex: st!.idx, captainId: p!.id, teamSize: size });
+  // Only the captain is told the mission in advance.
+  em.players('CAPTAIN_BRIEFED', [p!.id], { stepIndex: st!.idx, module: mg!.module });
+  if (size >= missionParticipants(s).length) return beginMission(s, st!, drawTeams(s, ctx, null), ctx, em);
+  mg!.phase = 'captain';
+  mg!.captainEndsAt = new Date(ctx.now.getTime() + Math.max(60_000, CAPTAIN_PICK_MS / ((s.speed ?? 1) * (s.config.rehearsal.enabled ? s.config.rehearsal.speed : 1)))).toISOString();
+}
+
+/** The captain names their teammates. */
+function pickCaptainTeam(s: GameState, a: PlayerState, memberIds: string[], ctx: Ctx, em: Emitter) {
+  const st = currentStep(s);
+  const mg = s.minigame;
+  if (st?.kind !== 'MINIGAME' || !mg || mg.stepIdx !== st.idx || mg.phase !== 'captain') fail('There is no team to pick right now.');
+  if (mg!.captainId !== a.id) fail('Only the captain picks the team.', 403);
+  const want = (mg!.captainTeamSize ?? 2) - 1;
+  const picks = [...new Set(memberIds)];
+  if (picks.length !== want) fail(`Pick ${want} teammate${want === 1 ? '' : 's'}.`, 400);
+  for (const id of picks) {
+    const p = player(s, id);
+    if (!p || !inGame(p) || id === a.id) fail('You can only pick players who are still in the game.', 400);
+  }
+  settleCaptainTeam(s, picks, 'captain', ctx, em);
+}
+
+/** Time's up (or the host moves on): any empty places on the captain's team are filled at random. */
+function settleCaptainTeam(s: GameState, picks: string[], by: 'captain' | 'random', ctx: Ctx, em: Emitter) {
+  const mg = s.minigame!;
+  const st = currentStep(s)!;
+  const captain = mg.captainId!;
+  const want = (mg.captainTeamSize ?? 2) - 1;
+  const pool = shuffle(
+    missionParticipants(s).map((p) => p.playerId).filter((id) => id !== captain && !picks.includes(id)),
     ctx.rng,
-    () => nextId(s, 't'),
   );
-  s.minigame = { stepIdx: st.idx, module: mod.id, state: null, teams, status: 'active', phase: 'live', result: null };
+  const team = [captain, ...picks, ...pool.slice(0, Math.max(0, want - picks.length))];
+  mg.captainEndsAt = null;
+  em.pub('CAPTAIN_TEAM_PICKED', { stepIndex: st.idx, captainId: captain, memberIds: team, by });
+  beginMission(s, st, drawTeams(s, ctx, team), ctx, em);
+}
+
+/** The teams are set: announce them, deal secret missions, then the briefing (or the mission itself). */
+function beginMission(s: GameState, st: StepState, teams: Team[], ctx: Ctx, em: Emitter) {
+  const mod = getModule(st.module ?? 'vault');
+  const captainId = s.minigame?.stepIdx === st.idx ? (s.minigame.captainId ?? null) : null;
+  const captainTeamSize = s.minigame?.stepIdx === st.idx ? s.minigame.captainTeamSize : undefined;
+  s.minigame = { stepIdx: st.idx, module: mod.id, state: null, teams, status: 'active', phase: 'live', result: null, ...(s.captains ? { captainId, captainTeamSize } : {}) };
+  if (s.captains && !s.briefings) reopenStepClock(s, st, ctx);
   em.pub('MINIGAME_STARTED', { stepIndex: st.idx, module: mod.id, teams: teams.map((t) => ({ id: t.id, name: t.name, memberIds: t.memberIds })) });
   dealSecretMissions(s, st, ctx, em);
   if (s.briefings) {
@@ -1998,15 +2119,17 @@ function maybeEndBriefing(s: GameState, ctx: Ctx, em: Emitter) {
   if (req.length > 0 && req.every((id) => ready.includes(id))) endBriefing(s, ctx, em, 'ready');
 }
 
+/** One-evening and player-paced games: start the step's clock now (it was held for a briefing or a trial). */
+function reopenStepClock(s: GameState, st: StepState, ctx: Ctx) {
+  if (effectiveMode(timing(s)) !== 'relative' && !paced(s)) return;
+  const win = computeWindow(timing(s), st, ctx.now, s.startDate ?? localDate(ctx.now, s.config.schedule.timezone));
+  s.stepClosesAt = win.closesAt?.toISOString() ?? null;
+}
+
 function endBriefing(s: GameState, ctx: Ctx, em: Emitter, reason: 'ready' | 'host' | 'time') {
   const st = currentStep(s);
   if (!st || !inBriefing(s)) return;
-  const relative = effectiveMode(timing(s)) === 'relative' || paced(s);
-  const reopen = () => {
-    if (!relative) return;
-    const win = computeWindow(timing(s), st, ctx.now, s.startDate ?? localDate(ctx.now, s.config.schedule.timezone));
-    s.stepClosesAt = win.closesAt?.toISOString() ?? null;
-  };
+  const reopen = () => reopenStepClock(s, st, ctx);
   if (st.kind === 'MINIGAME') {
     const mg = s.minigame!;
     mg.phase = 'live';
@@ -2032,6 +2155,7 @@ function miniGameAction(s: GameState, a: PlayerState, action: unknown, ctx: Ctx,
   if (st?.kind !== 'MINIGAME' || !mg || mg.stepIdx !== st.idx) fail('There is no mission right now.');
   if (mg!.status !== 'active') fail('This mission is over.');
   if (mg!.phase === 'briefing') fail('The mission hasn’t started yet. Tap “I’m ready” on the briefing.');
+  if (mg!.phase === 'trial' || mg!.phase === 'captain') fail('The mission hasn’t started yet. The teams are still being picked.');
   if (!inGame(a)) fail('Not in the game.', 403);
   const mod = getModule(mg!.module);
   const res = mod.handleAction(mg!.state, viewerInfo(s, a), action, { now: ctx.now, rng: ctx.rng, teams: mg!.teams });
@@ -2047,7 +2171,7 @@ function miniGameAction(s: GameState, a: PlayerState, action: unknown, ctx: Ctx,
 function finishMinigame(s: GameState, ctx: Ctx, em: Emitter) {
   const mg = s.minigame;
   if (!mg || mg.status !== 'active') return;
-  if (mg.phase === 'briefing') {
+  if (mg.phase === 'briefing' || mg.phase === 'trial' || mg.phase === 'captain') {
     // Time ran out before the mission began: nobody wins anything.
     mg.status = 'done';
     checkSecretMissions(s, 'MINIGAME', ctx, em);
@@ -2096,7 +2220,10 @@ function tick(s: GameState, ctx: Ctx, em: Emitter) {
   const mg = s.minigame;
   const briefEnd = st.kind === 'MINIGAME' ? mg?.briefingEndsAt : st.kind === 'ROUNDTABLE' ? s.roundtable?.briefingEndsAt : null;
   if (inBriefing(s) && briefEnd && now >= new Date(briefEnd).getTime()) endBriefing(s, ctx, em, 'time');
-  if (st.kind === 'MINIGAME' && mg && mg.status === 'active' && mg.stepIdx === st.idx && mg.phase !== 'briefing') {
+  if (st.kind === 'MINIGAME' && mg && mg.status === 'active' && mg.stepIdx === st.idx && mg.phase === 'captain' && mg.captainEndsAt && now >= new Date(mg.captainEndsAt).getTime()) {
+    settleCaptainTeam(s, [], 'random', ctx, em);
+  }
+  if (st.kind === 'MINIGAME' && mg && mg.status === 'active' && mg.stepIdx === st.idx && (mg.phase ?? 'live') === 'live') {
     const mod = getModule(mg.module);
     const r = mod.onTick?.(mg.state, { now: ctx.now, rng: ctx.rng, teams: mg.teams });
     if (r) {
@@ -2202,7 +2329,9 @@ export function nextWakeAt(s: GameState): string | null {
   if (mg && mg.status === 'active' && currentStep(s)?.kind === 'MINIGAME') {
     if (mg.phase === 'briefing') {
       if (mg.briefingEndsAt) times.push(new Date(mg.briefingEndsAt).getTime());
-    } else {
+    } else if (mg.phase === 'captain') {
+      if (mg.captainEndsAt) times.push(new Date(mg.captainEndsAt).getTime());
+    } else if (mg.phase !== 'trial') {
       const w = getModule(mg.module).nextWake?.(mg.state);
       if (w) times.push(new Date(w).getTime());
     }

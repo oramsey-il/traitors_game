@@ -85,7 +85,9 @@ export function perturb(s: GameState, viewerId: string | null, rng: Rng): GameSt
 
   // 3. Other players' endgame choices before the result.
   if (p.endgame && !p.endgame.result) {
-    for (const id of Object.keys(p.endgame.votes)) if (id !== viewerId) p.endgame.votes[id] = rng.int(2) ? 'END' : 'CONTINUE';
+    // Choices already turned over are public (with names); the rest could be anything.
+    const shownIds = new Set((p.endgame.revealVoterIds ?? []).slice(0, p.endgame.revealShown ?? 0));
+    for (const id of Object.keys(p.endgame.votes)) if (id !== viewerId && !shownIds.has(id)) p.endgame.votes[id] = rng.int(2) ? 'END' : 'CONTINUE';
     // Choices not yet turned over could be anything.
     if (p.endgame.revealOrder) {
       const shown = p.endgame.revealShown ?? 0;
@@ -214,7 +216,11 @@ export function simulateGame(opts: SimOptions): SimResult {
       now = new Date(now.getTime() + rng.int(90_000));
       apply({ type: 'Tick' });
     } else if (roll < 85) {
-      apply({ type: 'HostAdvance', actorId: 'p0', stepIndex: s.stepIndex });
+      if (s.minigame?.phase === 'trial' && rng.int(3)) {
+        // The host names a trial winner (sometimes nobody).
+        const alive = s.players.filter((p) => p.status === 'alive').map((p) => p.id);
+        apply({ type: 'ChooseCaptain', actorId: 'p0', stepIndex: s.stepIndex, playerId: rng.int(5) ? alive[rng.int(alive.length)]! : null });
+      } else apply({ type: 'HostAdvance', actorId: 'p0', stepIndex: s.stepIndex });
     } else if (roll < 90) {
       // time warp to the next deadline
       if (s.stepClosesAt) now = new Date(Math.max(now.getTime(), new Date(s.stepClosesAt).getTime()) + 1000);
@@ -237,6 +243,8 @@ export function simulateGame(opts: SimOptions): SimResult {
         { type: 'SubmitNightPick', actorId: actor, kind: rng.int(2) ? 'murder' : 'recruit', targetId: target },
         { type: 'CastEndgameVote', actorId: actor, choice: rng.int(2) ? 'END' : 'CONTINUE' },
         { type: 'StartReveal', actorId: actor },
+        { type: 'PickCaptainTeam', actorId: actor, stepIndex: s.stepIndex, memberIds: [target] },
+        { type: 'ChooseCaptain', actorId: actor, stepIndex: s.stepIndex, playerId: target },
         { type: 'HostAdvance', actorId: actor, stepIndex: s.stepIndex },
         { type: 'MiniGameAction', actorId: actor, action: { type: 'guess', code: String(rng.int(10000)).padStart(4, '0') } },
       ];

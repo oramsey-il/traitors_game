@@ -10,6 +10,24 @@ A mobile-first web app for playing a *Traitors*-style social deduction game with
 
 **Update (29 Dec 2026, fourth round):** 4 minutes per question in one-evening games; in the endgame roles stay secret, nothing ends the game early, and two players left ends it; a slower, explained endgame vote with the choices turned over one by one; the murder shortlist says plainly that it applies after that evening's round table; the number of traitors is never shown; breakfast arrivals are slower; the last traitor's ultimatum is answered during the night, so breakfast reports a refusal correctly and the traitors are told the outcome. See "The endgame" and "Recruiting (last traitor)".
 
+**Update (30 Dec 2026, fifth round):** the NYE preset is now one evening in person, with a captain trial before each mission and night 2 running through dinner (see "The NYE format"). One-evening nights last 8 minutes, leaving room for an ultimatum. Endgame choices are revealed by name with a green 🔥 (end the game) or red 🔥 (banish again). The table screen is now at `/table/<CODE>` behind a 4-digit table PIN. The public "game started" message no longer gives the traitor count away.
+
+## The NYE format
+
+The NYE preset is one evening: 3 missions, 3 round tables, 2 nights, then the endgame.
+
+| Order | Step |
+|---|---|
+| 1 | Welcome, rules, roles |
+| 2 | Trial 1 (in the room) → Mission 1 → Round table 1 → Night 1 → Breakfast |
+| 3 | Trial 2 → Mission 2 → Round table 2 → **Dinner (night 2)** → Breakfast |
+| 4 | Trial 3 → Mission 3 → Round table 3 → Endgame |
+
+- **Captain trials** (lobby: "Captain trials"). Each mission opens with the trial. Run any challenge you like in the room, then tap the winner on your phone (or "No winner: draw random teams"). Only the captain is told which mission it is; everyone else's phone and the table hide it. The captain then has 3 minutes to pick their team (as many players as the biggest team holds); any empty places are filled at random. Everyone else is split into the other teams at random, then the normal briefing follows. The mission clock doesn't run during the trial or the pick. Your Advance button skips the trial or fills the captain's team at random.
+- **The dinner night** (lobby: "Dinner night"). When round table 2 ends, night falls and dinner starts. There's no clock: the traitors can murder (or the last traitor can recruit, and the ultimatum letter goes out) at any point during the meal. When dinner is over, press 👑 → **Dinner's over: resume the game** and breakfast follows. If an ultimatum is still unanswered when you resume, the night waits up to 2 minutes for it.
+- **The murder shortlist** follows mission 2, so it binds the dinner night.
+- Timings are the one-evening ones (8-minute night 1, 4 minutes per question). The preset is timed; switch Pacing to player-paced in the lobby if you prefer.
+
 ## Missions
 
 Each game draws its missions at random from the pool ticked in the lobby (never the same one twice in a row), and each mission draws fresh questions, avoiding any already used in that game. Upcoming missions stay hidden until they start.
@@ -42,7 +60,7 @@ pnpm dev                 # http://localhost:3000
 
 1. Open `/admin`, pick a format, enter your name and PIN, and create the game. Locally no platform key is needed.
 2. To rehearse alone, open `/dev`, enter the game code and press **Fill with 8 bots**. Bots vote, plot and play missions by themselves.
-3. Start the game from the lobby. Use the 👑 button for host controls: Advance, Extend, Pause, Buzz, the **game clock** (1×–60×, for rehearsals or a game running late) and the **table screen** link for a TV.
+3. Start the game from the lobby. Use the 👑 button for host controls: Advance, Extend, Pause, Buzz, the **game clock** (1×–60×, for rehearsals or a game running late) and the **table screen** link and PIN for a TV.
 4. To see another player's screen, use `/dev` → **Become** in a private window.
 
 Friends on the same Wi-Fi can join at `http://<your-ip>:3000`.
@@ -98,11 +116,11 @@ The endgame begins when the first endgame vote opens (after the final round tabl
 - **Slower, with explanation.** Each endgame vote has three stages:
   1. An explanation on the table screen and phones of what each choice means. Timed games open the vote after a minute; player-paced games when everyone taps "I'm ready to decide"; the host can open it early.
   2. The vote: choose "End the game" or "Banish again", then lock it in.
-  3. The choices are turned over one at a time (no names, about 2.5 seconds each), then the verdict, with what happens next.
+  3. Each player's choice is turned over one at a time, with their name, about 2.5 seconds each: a green 🔥 for "End the game", a red 🔥 for "Banish again". Then the verdict, with what happens next. Without theatre, every named choice shows as soon as the vote closes.
 
 ## The table screen
 
-Open `/table/<CODE>` on a TV or laptop: it's designed as the centre of the room. It narrates each stage and shows what to do "On your phone", with a countdown ring when a step is timed and a ready meter when it's player-paced. Missions show quick rules, the prize and live team scores. Round tables show the opening speech, discussion prompts, a ring of seats that light up as votes lock in, the vote-by-vote reveal, the farewell and the role reveal. Nights, breakfast, the endgame and the finale each have their own scene. The player strip along the bottom shows who is out and, once revealed, what they were.
+Open `/table/<CODE>` on a TV or laptop (for example `traitors.inside-line.co.uk/table/ABC123`) and type the game's 4-digit **table PIN**. The host sees the link and the PIN in the lobby and under 👑 → Table screen, with Copy and Open buttons. The TV or laptop remembers the PIN, so it only asks once; **New PIN** signs out every table screen using the old one, and they ask again. Wrong PINs are limited to 10 per connection per game every 10 minutes (a whole party shares one Wi-Fi address). Older links with `?t=` in them still work. The table screen is designed as the centre of the room. It narrates each stage and shows what to do "On your phone", with a countdown ring when a step is timed and a ready meter when it's player-paced. Missions show quick rules, the prize and live team scores. Round tables show the opening speech, discussion prompts, a ring of seats that light up as votes lock in, the vote-by-vote reveal, the farewell and the role reveal. Nights, breakfast, the endgame and the finale each have their own scene. The player strip along the bottom shows who is out and, once revealed, what they were.
 
 ## Launch pages
 
@@ -160,6 +178,7 @@ One web service plus the Postgres plugin, **one replica** (the event bus and tic
 4. Optional, for notifications: run `npx web-push generate-vapid-keys` once and set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` (`mailto:` you). Players turn notifications on under Rules → This phone. On iPhone they must add the game to the Home Screen first.
 5. Migrations run automatically at boot. To run them by hand: `pnpm db:migrate`.
 6. Backups: see "Running the real game" below.
+7. Custom domain (`traitors.inside-line.co.uk`): in Railway open the web service → *Settings* → *Networking* → *Custom Domain*, add the domain, then add the CNAME record Railway shows at your DNS provider. Railway issues the HTTPS certificate. No code change is needed: the app only uses relative links and the browser's own origin, and the Origin check compares against the request's host. Table PIN tokens are signed with a key derived from `PLATFORM_KEY`, so changing `PLATFORM_KEY` makes table screens ask for the PIN again.
 
 ## Running the real game
 
@@ -205,7 +224,6 @@ apps/web          Next.js 16: thin API routes, mobile UI
 - **Ultimatum bots** accept 3 times in 4, so bot games still see recruits.
 - **Player-paced nights:** the murder resolves when everyone is ready for the day, not when the night clock runs out, so the gate's "ready" count can't give the victim away.
 - **Unvoted endgame:** an alive, active player who does not vote counts as not choosing END, so the game continues (bounded by `maxExtraLoops`).
-- **NYE preset day 4** times (game 19:00–20:00, round table 20:00–21:30, endgame by 23:00) are my guess. Change them in the lobby settings or the preset. In host-driven mode you press Advance anyway; deadlines are only a backstop.
 - **Traitor count is secret.** It isn't shown in the intro, the rules, the lobby or the plan warnings. A host who picks a fixed number sees it in their own settings; with "Auto" (the default) nobody is told. Note that "Auto" always gives the same number for the same player count, so a regular group could work it out.
 - **Fast timers floor:** the lobby's "Fast timers" option (formerly "Rehearsal mode") and the host clock speed-up never shorten a night or vote below 1½ minutes, a mission below 3 minutes or a revote below 1 minute. At ×30 a night used to last 12 seconds, too short for traitors to pick. Leave fast timers off for real games, including the dress rehearsal.
 - **Bot traitors** copy a human traitor's murder pick, so one person can play traitor with bots.

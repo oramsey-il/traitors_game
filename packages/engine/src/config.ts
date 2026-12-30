@@ -41,7 +41,7 @@ export const RELATIVE_DEFAULTS = {
   ROLE_REVEAL: 5,
   MINIGAME: 15,
   ROUNDTABLE: 15,
-  NIGHT: 6,
+  NIGHT: 8,
   MORNING: 3,
   ENDGAME_DECISION: 5,
 } as const;
@@ -103,6 +103,10 @@ export const GameConfig = z.object({
     .object({
       rounds: z.union([z.literal('auto'), z.number().int().min(1).max(4)]).default('auto'),
       openingMiniGames: z.number().int().min(1).max(2).default(1),
+      /** Before each mission the host runs an in-person trial; its winner is told the mission and picks their own team. */
+      captains: z.boolean().default(false),
+      /** This night (1 = the first) runs through dinner: no clock, the host resumes the game when dinner is over. */
+      dinnerNight: z.number().int().min(1).max(4).nullable().default(null),
     })
     .prefault({}),
 
@@ -251,12 +255,13 @@ export const PRESETS: Record<string, { label: string; description: string; confi
   },
   nye: {
     label: 'NYE',
-    description: '9 players, 4 days from 28 Dec, day 4 in person.',
+    description: 'One evening in person: a captain trial before each of 3 missions, 3 round tables, and night 2 runs through dinner.',
     config: {
       name: 'NYE Traitors',
-      days: 4,
+      days: 1,
       players: { target: 9 },
-      schedule: { mode: 'host_driven', startDate: '2026-12-28', perDay: { '4': { gameOpens: '19:00', gameCloses: '20:00', roundtableOpens: '20:00', roundtableCloses: '21:30', endgameCloses: '23:00' } } },
+      singleDay: { rounds: 2, openingMiniGames: 1, captains: true, dinnerNight: 2 },
+      schedule: { mode: 'relative' },
     },
   },
   long_haul: {

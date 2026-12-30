@@ -111,6 +111,18 @@ export function botCommand(s: GameState, botId: string, rng: Rng): Command | nul
     case 'MINIGAME': {
       const mg = s.minigame;
       if (!mg || mg.status !== 'active') return null;
+      if (mg.phase === 'captain' && mg.captainId === botId) {
+        // A bot captain picks its teammates at random.
+        const others = s.players.filter((p) => p.id !== botId && p.status === 'alive').map((p) => p.id);
+        const want = Math.max(0, (mg.captainTeamSize ?? 1) - 1);
+        const picks: string[] = [];
+        while (picks.length < want && picks.length < others.length) {
+          const id = others[rng.int(others.length)]!;
+          if (!picks.includes(id)) picks.push(id);
+        }
+        return { type: 'PickCaptainTeam', actorId: botId, stepIndex: s.stepIndex, memberIds: picks };
+      }
+      if ((mg.phase ?? 'live') !== 'live') return null;
       const mod = getModule(mg.module);
       const vi = miniGameViewerInfo(s, botId);
       if (!vi || !mod.botAction) return null;

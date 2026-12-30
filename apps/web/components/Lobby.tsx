@@ -5,6 +5,7 @@ import type { ViewerState } from '@traitors/shared';
 import { MISSION_CATALOGUE, stepLabel } from '@traitors/engine';
 import type { GameHook } from '@/lib/client';
 import { Avatar, Card, StatusChip, Title, toast } from './ui';
+import { TableAccess } from './TableAccess';
 
 type Cfg = Record<string, any>;
 
@@ -83,6 +84,8 @@ export function Lobby({ s, g }: { s: ViewerState; g: GameHook }) {
           ))}
         </ul>
       </Card>
+
+      {isHost ? <TableAccess code={s.game.code} /> : null}
 
       {isHost ? <Settings key={JSON.stringify(lobby.config)} s={s} g={g} /> : null}
 
@@ -317,6 +320,29 @@ function Settings({ s, g }: { s: ViewerState; g: GameHook }) {
           <input type="checkbox" checked={draft.theatre !== false} onChange={(e) => set(['theatre'], e.target.checked)} /> Theatre: discussion before voting, last words
           and a role reveal for the banished, and breakfast arrivals each morning
         </label>
+        {oneDay ? (
+          <>
+            <label className="mt-2 flex items-center gap-2">
+              <input type="checkbox" checked={!!draft.singleDay.captains} onChange={(e) => set(['singleDay', 'captains'], e.target.checked)} /> Captain trials: before each
+              mission you run a challenge in the room and name the winner, who alone sees the mission and picks their own team
+            </label>
+            <label className="mt-2 block">
+              Dinner night
+              <select
+                className="input mt-1"
+                value={draft.singleDay.dinnerNight === null || draft.singleDay.dinnerNight === undefined ? '' : String(draft.singleDay.dinnerNight)}
+                onChange={(e) => set(['singleDay', 'dinnerNight'], e.target.value === '' ? null : Number(e.target.value))}
+              >
+                <option value="">None</option>
+                {[1, 2, 3, 4].map((n) => (
+                  <option key={n} value={n}>
+                    Night {n} runs through dinner (no clock; you resume the game)
+                  </option>
+                ))}
+              </select>
+            </label>
+          </>
+        ) : null}
         <label className="mt-2 flex items-center gap-2">
           <input type="checkbox" checked={draft.miniGames.shuffle !== false} onChange={(e) => set(['miniGames', 'shuffle'], e.target.checked)} /> Random order (drawn when the game starts)
         </label>

@@ -15,6 +15,13 @@
       "when": 1798038920531,
       "tag": "0001_m2_chat_push_table",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798624544772,
+      "tag": "0002_table_pin",
+      "breakpoints": true
     }
   ]
 }

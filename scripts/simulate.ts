@@ -12,7 +12,7 @@ for (let seed = 1; seed <= games; seed++) {
   const days = 1 + (seed % 7);
   // Every third game is player-paced.
   const schedule = seed % 3 === 0 ? { schedule: { mode: 'player_paced' as const } } : {};
-  const r = simulateGame({ seed, players, leakChecksEvery: 200, config: { name: 'Sim', days, rehearsal: { enabled: true, speed: 30 }, ...schedule } });
+  const r = simulateGame({ seed, players, leakChecksEvery: 200, config: { name: 'Sim', days, rehearsal: { enabled: true, speed: 30 }, ...(days === 1 ? { singleDay: { captains: seed % 2 === 0, dinnerNight: seed % 3 === 0 ? 1 : null } } : {}), ...schedule } });
   stats.commands += r.commands;
   if (r.errors.length) {
     stats.errors++;
