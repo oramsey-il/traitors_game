@@ -8,6 +8,8 @@ A mobile-first web app for playing a *Traitors*-style social deduction game with
 
 **Update (29 Dec 2026, second round):** voting to continue at the endgame now goes straight to another round table and endgame vote, with no extra mission. Trivia, Atlas, History, Timeline and Year Guess are scored individually: every player's own right answers add to the team's score, shown as a percentage of everything the team could have scored, so teams of different sizes compare fairly. Timeline is longer. Small text boxes are now 16px so iPhones don't zoom in (and scroll sideways) when one is tapped, and the page can never be wider than the phone.
 
+**Update (30 Dec 2026, music):** the table screen has a generated background score that follows each scene (see "Music"); audition it at `/sound`.
+
 **Update (30 Dec 2026):** the endgame reveal is in person: each player in turn says their choice out loud and taps "Reveal my choice" to light their flame; the finale turns the roles over one by one before the result; the table screen shrinks any scene that would not fit a 16:9 screen, so nothing crowds the bottom. See "The endgame".
 
 **Update (29 Dec 2026, fourth round):** 4 minutes per question in one-evening games; in the endgame roles stay secret, nothing ends the game early, and two players left ends it; a slower, explained endgame vote with the choices turned over one by one; the murder shortlist says plainly that it applies after that evening's round table; the number of traitors is never shown; breakfast arrivals are slower; the last traitor's ultimatum is answered during the night, so breakfast reports a refusal correctly and the traitors are told the outcome. See "The endgame" and "Recruiting (last traitor)".
@@ -124,6 +126,22 @@ The endgame begins when the first endgame vote opens (after the final round tabl
 ## The table screen
 
 Open `/table/<CODE>` on a TV or laptop (for example `traitors.inside-line.co.uk/table/ABC123`) and type the game's 4-digit **table PIN**. The host sees the link and the PIN in the lobby and under 👑 → Table screen, with Copy and Open buttons. The TV or laptop remembers the PIN, so it only asks once; **New PIN** signs out every table screen using the old one, and they ask again. Wrong PINs are limited to 10 per connection per game every 10 minutes (a whole party shares one Wi-Fi address). Older links with `?t=` in them still work. The table screen is designed as the centre of the room. It narrates each stage and shows what to do "On your phone", with a countdown ring when a step is timed and a ready meter when it's player-paced. Missions show quick rules, the prize and live team scores. Round tables show the opening speech, discussion prompts, a ring of seats that light up as votes lock in, the vote-by-vote reveal, the farewell and the role reveal. Nights, breakfast, the endgame and the finale each have their own scene. The player strip along the bottom shows who is out and, once revealed, what they were.
+
+
+### Music
+
+The table screen has a background score that is generated live in the browser (`apps/web/lib/score.ts`). There are no recordings, so there is nothing to license. Tap **🔈 Sound off** on the table to switch on both the music and the effects. A 🎻 slider next to it sets the music volume, and 0 turns the music off while keeping the effects. The setting is remembered on that screen. The music follows the game:
+- **Lobby and mission briefings:** a slow minor-key pad.
+- **Missions:** a ticking clock that speeds up as time runs out.
+- **Round table:** a heartbeat under a dark drone. It quickens during the vote, swells as each vote is read out, and goes quiet for a moment when someone is banished or unmasked.
+- **Night:** cold wind and distant bells.
+- **Dinner night:** a quieter version, so it doesn't intrude on the meal.
+- **Breakfast:** near silence, with a soft sting as each player arrives.
+- **Endgame and finale:** a held, rising chord with a heartbeat, a swell for each flame and each role card.
+- **The result:** a major-key resolve if the Faithful win, a dark one if the Traitors win.
+- **Paused:** silence.
+
+To hear each scene without running a game, open `/sound`. The music only ever plays on the table screen, never on phones, and it only reacts to public game state.
 
 ## Launch pages
 

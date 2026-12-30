@@ -6,6 +6,7 @@ import type { EndgameView, MiniGameStepView, MorningView, PublicPlayer, Roundtab
 import { formatRemaining, useNow } from '@/lib/client';
 import { MISSION_QUICK, prizeLine, roundtableSpeech } from '@/lib/narrative';
 import { sfx } from '@/lib/sound';
+import { musicPref, score, type Mood } from '@/lib/score';
 import { finaleProgress } from '@/lib/finale';
 import { Flame } from './Flame';
 
@@ -20,6 +21,7 @@ export function TableScreen({ code, token, onDenied }: { code: string; token: st
   const [error, setError] = useState<string | null>(null);
   const [offset, setOffset] = useState(0);
   const [soundOn, setSoundOn] = useState(false);
+  const [musicVol, setMusicVol] = useState(() => musicPref.get());
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSeq = useRef(0);
   const q = `t=${encodeURIComponent(token)}`;
@@ -50,7 +52,10 @@ export function TableScreen({ code, token, onDenied }: { code: string; token: st
     es.addEventListener('game', (msg) => {
       const e = JSON.parse((msg as MessageEvent).data) as { seq: number; type: string };
       lastSeq.current = Math.max(lastSeq.current, e.seq);
-      if (soundOn) sfx.forEvent(e.type);
+      if (soundOn) {
+        sfx.forEvent(e.type);
+        score.forEvent(e.type);
+      }
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(() => void refetch(), 150);
     });
@@ -63,6 +68,22 @@ export function TableScreen({ code, token, onDenied }: { code: string; token: st
 
   const now = useNow(offset);
 
+  // The background score follows the scene; a countdown running down raises the tension.
+  const mood = moodOf(s, now);
+  const tension = s ? Math.round(tensionOf(s, now) * 20) / 20 : 0;
+  const flipped = s?.outcome ? (finaleProgress(s, now)?.shown ?? 0) : 0;
+  useEffect(() => {
+    if (!soundOn || musicVol === 0) return score.stop();
+    score.start(musicVol);
+    score.setVolume(musicVol);
+    score.setMood(mood);
+  }, [soundOn, musicVol, mood]);
+  useEffect(() => score.setTension(tension), [tension]);
+  useEffect(() => {
+    if (soundOn && flipped > 0) score.hit('flip');
+  }, [soundOn, flipped]);
+  useEffect(() => () => score.stop(), []);
+
   if (error) return <Centered>{error}</Centered>;
   if (!s) return <Centered>Lighting the candles…</Centered>;
 
@@ -71,7 +92,17 @@ export function TableScreen({ code, token, onDenied }: { code: string; token: st
   return (
     <main className={`tv ${tone}`}>
       {tone === 'tv-night' ? <Stars /> : null}
-      <Header s={s} now={now} soundOn={soundOn} toggleSound={() => setSoundOn((x) => !x)} />
+      <Header
+        s={s}
+        now={now}
+        soundOn={soundOn}
+        toggleSound={() => setSoundOn((x) => !x)}
+        musicVol={musicVol}
+        setMusic={(v) => {
+          setMusicVol(v);
+          musicPref.set(v);
+        }}
+      />
       <section className="relative z-10 min-h-0">
         <Fit>
           <div key={scene} className="tv-in flex w-full flex-col items-center">
@@ -254,7 +285,21 @@ function toneOf(s: ViewerState): string {
 // Header and footer: where we are, the clock, what to do, what's next
 // ---------------------------------------------------------------------------
 
-function Header({ s, now, soundOn, toggleSound }: { s: ViewerState; now: number; soundOn: boolean; toggleSound: () => void }) {
+function Header({
+  s,
+  now,
+  soundOn,
+  toggleSound,
+  musicVol,
+  setMusic,
+}: {
+  s: ViewerState;
+  now: number;
+  soundOn: boolean;
+  toggleSound: () => void;
+  musicVol: number;
+  setMusic: (v: number) => void;
+}) {
   const step = s.game.steps[s.game.stepIndex];
   const lobby = s.game.status === 'lobby';
   const clock = clockOf(s);
@@ -278,9 +323,26 @@ function Header({ s, now, soundOn, toggleSound }: { s: ViewerState; now: number;
           </div>
         ) : null}
         {remaining !== null && !s.game.paused && s.game.status === 'running' ? <ClockRing remaining={remaining} frac={frac} label={clock!.label} speed={s.game.speed} /> : null}
-        <button className="rounded-full border border-white/15 px-3 py-1 text-xs text-muted hover:text-parchment" onClick={toggleSound}>
-          {soundOn ? '🔊 Sound on' : '🔈 Sound off'}
-        </button>
+        <div className="flex items-center gap-2">
+          {soundOn ? (
+            <label className="flex items-center gap-1.5 text-xs text-muted opacity-50 transition-opacity hover:opacity-100" title="Music volume (0 = music off, sound effects stay on)">
+              🎻
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={musicVol}
+                onChange={(e) => setMusic(Number(e.target.value))}
+                className="w-20 accent-[var(--color-gold)]"
+                aria-label="Music volume"
+              />
+            </label>
+          ) : null}
+          <button className="rounded-full border border-white/15 px-3 py-1 text-xs text-muted hover:text-parchment" onClick={toggleSound}>
+            {soundOn ? '🔊 Sound on' : '🔈 Sound off'}
+          </button>
+        </div>
       </div>
     </header>
   );
@@ -321,6 +383,53 @@ function ClockRing({ remaining, frac, label, speed }: { remaining: number; frac:
 }
 
 /** Which countdown matters right now. */
+/** Which piece of the score fits what the room is looking at. Public state only. */
+function moodOf(s: ViewerState | null, now: number): Mood {
+  if (!s) return 'silent';
+  if (s.outcome) {
+    const fp = finaleProgress(s, now);
+    if (fp && !fp.done) return 'finale';
+    return s.outcome.winner === 'faithful' ? 'resolve-faithful' : 'resolve-traitors';
+  }
+  if (s.game.status === 'lobby') return 'lobby';
+  if (s.game.paused) return 'silent';
+  const st = s.step;
+  if (!st) return 'lobby';
+  switch (st.kind) {
+    case 'INTRO':
+      return 'lobby';
+    case 'RULES':
+      return 'brief';
+    case 'ROLE_REVEAL':
+      return 'deal';
+    case 'MINIGAME':
+      return st.phase === 'live' && st.status !== 'done' ? 'mission' : 'brief';
+    case 'ROUNDTABLE':
+      return st.phase === 'voting' ? 'vote' : st.phase === 'briefing' || st.phase === 'debate' ? 'council' : 'verdict';
+    case 'NIGHT':
+      return st.dinner && !st.ended ? 'dinner' : 'night';
+    case 'MORNING':
+      return 'dawn';
+    case 'ENDGAME_DECISION':
+      return st.phase === 'revealing' ? 'flames' : st.phase === 'done' ? 'verdict' : 'endgame';
+    default:
+      return 'brief';
+  }
+}
+
+/** 0 at the start of a countdown, 1 as it runs out. Without a known start, the last minute ramps up. */
+function tensionOf(s: ViewerState, now: number): number {
+  const clock = clockOf(s);
+  if (!clock || !now || s.game.paused) return 0;
+  const end = new Date(clock.end).getTime();
+  const remaining = Math.max(0, end - now);
+  if (clock.start) {
+    const total = end - new Date(clock.start).getTime();
+    if (total > 0) return Math.max(0, Math.min(1, 1 - remaining / total));
+  }
+  return Math.max(0, Math.min(1, 1 - remaining / 60_000));
+}
+
 function clockOf(s: ViewerState): { start: string | null; end: string; label: string } | null {
   const st = s.step;
   if (st?.kind === 'ROUNDTABLE') {

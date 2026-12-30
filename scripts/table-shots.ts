@@ -8,7 +8,7 @@ import { type Page, chromium, devices } from '@playwright/test';
 
 const [base = 'http://localhost:3000', key = '', out = './shots', w = '1920', h = '1080'] = process.argv.slice(2);
 const errors: string[] = [];
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
 const watch = (page: Page, label: string) => {
   page.on('console', (m) => m.type() === 'error' && errors.push(`${label} console: ${m.text()}`));
   page.on('pageerror', (e) => errors.push(`${label} pageerror: ${e.message}`));
@@ -39,6 +39,7 @@ await tv.locator('input[aria-label="Table PIN"]').fill(pin);
 await tv.locator('input[aria-label="Table PIN"]').waitFor({ state: 'detached' });
 await phone.goto(`${base}/g/${code}`);
 await phone.request.post(`${base}/api/dev`, { headers, data: { op: 'fill', code, count: 8 } });
+await tv.getByRole('button', { name: /Sound off/ }).click(); // play the whole game with the score and effects on
 await tv.waitForTimeout(2500);
 await tv.screenshot({ path: `${out}/tv-00-lobby.png` });
 await phone.request.post(`${base}/api/games/${code}/host`, { headers, data: { type: 'StartGame' } });
