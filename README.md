@@ -16,6 +16,8 @@ A mobile-first web app for playing a *Traitors*-style social deduction game with
 
 **Update (29 Dec 2026, fourth round):** 4 minutes per question in one-evening games; in the endgame roles stay secret, nothing ends the game early, and two players left ends it; a slower, explained endgame vote with the choices turned over one by one; the murder shortlist says plainly that it applies after that evening's round table; the number of traitors is never shown; breakfast arrivals are slower; the last traitor's ultimatum is answered during the night, so breakfast reports a refusal correctly and the traitors are told the outcome. See "The endgame" and "Recruiting (last traitor)".
 
+**Update (31 Dec 2026, NYE day):** a knock at the door before dinner tops a 7-player game up to 4 players at the endgame (see "The NYE format"), and a 7-player NYE game can now start. The banishment, vote and role reveal sounds are now proper drums.
+
 **Update (30 Dec 2026, fifth round):** the NYE preset is now one evening in person, with a captain trial before each mission and night 2 running through dinner (see "The NYE format"). One-evening nights last 8 minutes, leaving room for an ultimatum. Endgame choices are revealed by name with a green 🔥 (end the game) or red 🔥 (banish again). The table screen is now at `/table/<CODE>` behind a 4-digit table PIN. The public "game started" message no longer gives the traitor count away.
 
 ## The NYE format
@@ -32,6 +34,11 @@ The NYE preset is one evening: 3 missions, 3 round tables, 2 nights, then the en
 - **Captain trials** (lobby: "Captain trials"). Each mission opens with the trial. Run any challenge you like in the room, then tap the winner on your phone (or "No winner: draw random teams"). Only the captain is told which mission it is; everyone else's phone and the table hide it. The captain then has 3 minutes to pick their team (as many players as the biggest team holds); any empty places are filled at random. Everyone else is split into the other teams at random, then the normal briefing follows. The mission clock doesn't run during the trial or the pick. Your Advance button skips the trial or fills the captain's team at random.
 - **The dinner night** (lobby: "Dinner night"). When round table 2 ends, night falls and dinner starts. There's no clock: the traitors can murder (or the last traitor can recruit, and the ultimatum letter goes out) at any point during the meal. When dinner is over, press 👑 → **Dinner's over: resume the game** and breakfast follows. If an ultimatum is still unanswered when you resume, the night waits up to 2 minutes for it.
 - **The murder shortlist** follows mission 2, so it binds the dinner night.
+- **A knock at the door** (lobby: "A knock at the door…", on in the NYE preset). As the dinner night falls, eliminated players come back so that 4 players reach the endgame (at most 2 come back; with 8 or more players usually nobody does).
+  - Eliminated Faithful come back first, earliest out first. A banished traitor comes back only if there aren't enough Faithful to bring back, and stays a traitor (they have seen the traitors' chat).
+  - Each returning Faithful has a 1 in 3 chance of being dealt traitor. Two returners never both turn, and nobody turns if traitors would then be more than a third of the living. With two Faithful returners it's one third each: nobody, the first, or the second.
+  - The table shows "A knock at the door" with the returners' faces; their new roles are secret. A returner sees their new role on their phone (tap to show, tap again to hide). A returner who turns traitor joins the traitors' chat straight away and takes part in that night's murder; if the last traitor was due to recruit, a new traitor partner cancels that.
+  - Honour system: eliminated players can still see the public game, so ask them not to read anything they shouldn't before they return.
 - Timings are the one-evening ones (8-minute night 1, 4 minutes per question). The preset is timed; switch Pacing to player-paced in the lobby if you prefer.
 
 ## Missions
@@ -147,10 +154,11 @@ Each scene also has a solo voice: cello at the round table and endgame, flute by
 
 **Sound effects** (they play with sound on, even at music volume 0):
 - **Next stage:** a low gong.
-- **Each vote revealed:** a heavy drum and a dissonant low stab, harder with each vote.
-- **Banished:** one great drum.
-- **Role reveal:** a Faithful gets a second grave drum and a minor chord; a Traitor gets a drum roll and a major chord.
+- **Each vote revealed:** a big, deep drum (a pitched membrane with a thud, a crack and a long sub tail, through a hall reverb) with a brass-like stab; the music ducks under it. The last vote hits twice.
+- **Banished:** two layered drums.
+- **Role reveal:** a Faithful gets a drum, a second grave drum and a minor chord; a Traitor gets a building drum roll into a great drum, a major chord and a gong. The music goes quiet for it.
 - **Murder shortlist:** a drum and a dark chord.
+- **A knock at the door:** three wooden knocks and a dark chord.
 - **Game over:** a drum and a chord that gives nothing away; the finale reveal follows.
 
 **Screen tone:** breakfast and missions are warmer and lighter (day); the round table and endgame go darker (night). Nights keep the blue, starry screen.

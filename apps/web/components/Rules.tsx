@@ -43,6 +43,14 @@ export function RulesText({ s }: { s: ViewerState }) {
             {' '}
             <b>Night {s.game.dinnerNight} runs through dinner:</b> there’s no clock, the traitors can act at any point during the meal, and the host resumes the game when dinner is
             over.
+            {s.game.returns ? (
+              <>
+                {' '}
+                <b>Before dinner, there may be a knock at the door:</b> if too few are left for a proper endgame, players who were banished or murdered come back (at most
+                two, Faithful ghosts first). They return alive, with their roles dealt again in secret: each may come back a traitor, and a new traitor joins that night’s
+                decision.
+              </>
+            ) : null}
           </>
         ) : null}
       </p>

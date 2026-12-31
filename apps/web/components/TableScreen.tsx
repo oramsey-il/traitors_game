@@ -24,6 +24,8 @@ export function TableScreen({ code, token, onDenied }: { code: string; token: st
   const [musicVol, setMusicVol] = useState(() => musicPref.get());
   // When the murder shortlist is set, the table announces it for a while, whatever else is on screen.
   const [shortlistAt, setShortlistAt] = useState<number | null>(null);
+  // The knock at the door before dinner: announced in full, before anything else.
+  const [knockAt, setKnockAt] = useState<number | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSeq = useRef(0);
   const q = `t=${encodeURIComponent(token)}`;
@@ -55,6 +57,7 @@ export function TableScreen({ code, token, onDenied }: { code: string; token: st
       const e = JSON.parse((msg as MessageEvent).data) as { seq: number; type: string; payload?: Record<string, unknown> };
       lastSeq.current = Math.max(lastSeq.current, e.seq);
       if (e.type === 'SHORTLIST_SET') setShortlistAt(Date.now());
+      if (e.type === 'GUESTS_RETURNED') setKnockAt(Date.now());
       if (soundOn) {
         sfx.forEvent(e.type, e.payload ?? {});
         score.forEvent(e.type);
@@ -122,7 +125,14 @@ export function TableScreen({ code, token, onDenied }: { code: string; token: st
           </div>
         </div>
       ) : null}
-      {shortlistAt && now && now - offset - shortlistAt < SHORTLIST_MS && s.shortlist?.names ? <ShortlistAnnouncement s={s} /> : null}
+      {(() => {
+        // The knock comes first; a shortlist settled at the same moment waits until it's over.
+        const t = now ? now - offset : 0;
+        const knocking = !!knockAt && !!t && t - knockAt < KNOCK_MS && !!s.game.returned;
+        if (knocking) return <KnockAnnouncement s={s} />;
+        const from = shortlistAt && knockAt && knockAt + KNOCK_MS > shortlistAt ? knockAt + KNOCK_MS : shortlistAt;
+        return from && t && t >= from && t - from < SHORTLIST_MS && s.shortlist?.names ? <ShortlistAnnouncement s={s} /> : null;
+      })()}
       {s.game.buzz && now && now - new Date(s.game.buzz.at).getTime() < BUZZ_MS ? (
         <div className="flash absolute inset-0 z-50 flex items-center justify-center bg-ink p-[6vw] text-center">
           <p className="font-display text-[clamp(3rem,6vw,8rem)] leading-tight text-gold">{s.game.buzz.card ?? 'Look up.'}</p>
@@ -167,6 +177,40 @@ function Fit({ children }: { children: React.ReactNode }) {
 // ---------------------------------------------------------------------------
 // Typography and small parts
 // ---------------------------------------------------------------------------
+
+/** How long the knock at the door holds the table screen (the first 6 seconds under the buzz card). */
+const KNOCK_MS = 32_000;
+
+/** Full screen: the eliminated players who have come back before dinner. */
+function KnockAnnouncement({ s }: { s: ViewerState }) {
+  const byId = byIdOf(s);
+  const people = (s.game.returned?.playerIds ?? []).map((id) => byId(id)).filter((p): p is PublicPlayer => !!p);
+  const base = 6.5; // after the buzz card
+  return (
+    <div className="tv-candle-dark absolute inset-0 z-40 flex flex-col items-center justify-center px-[6vw] text-center">
+      <p className={`${EYEBROW} tv-in`} style={{ animationDelay: `${base}s` }}>
+        Before dinner
+      </p>
+      <h1 className={`${HEADLINE} tv-in mt-[1.6vh]`} style={{ animationDelay: `${base + 0.4}s` }}>
+        A knock at the door
+      </h1>
+      <p className={`${NARRATION} tv-in mt-[1.8vh] max-w-[70vw]`} style={{ animationDelay: `${base + 1.4}s` }}>
+        The castle is not finished with {people.length === 1 ? 'one of you' : 'everyone'} you left behind.
+      </p>
+      <div className="mt-[4.5vh] flex justify-center gap-[5vw]">
+        {people.map((p, i) => (
+          <div key={p.id} className="tv-pop flex flex-col items-center gap-[1.4vh]" style={{ animationDelay: `${base + 3.5 + i * 2.5}s` }}>
+            <Face p={p} size="clamp(6rem,11vw,13rem)" ring="gold" />
+            <span className="font-display text-[clamp(1.6rem,2.8vw,3.6rem)]">{p.name}</span>
+          </div>
+        ))}
+      </div>
+      <p className={`${NARRATION} tv-in mt-[4vh] max-w-[72vw]`} style={{ animationDelay: `${base + 4.5 + people.length * 2.5}s` }}>
+        {people.length === 1 ? `${people[0]!.name} returns` : 'They return'} to the game, alive. Their roles have been dealt again, in secret. Faithful… or not.
+      </p>
+    </div>
+  );
+}
 
 /** How long the murder shortlist announcement holds the table screen. */
 const SHORTLIST_MS = 16_000;
@@ -1180,6 +1224,17 @@ function Night({ s, ended, dinner }: { s: ViewerState; ended: boolean; dinner: b
           delay={0.6}
           step={2}
         />
+        {s.game.returned?.stepIndex === s.game.stepIndex ? (
+          <p className={`${BODY} mt-[2.4vh] text-muted`}>
+            🚪 Back at the table:{' '}
+            <span className="text-gold">
+              {s.game.returned.playerIds
+                .map((id) => byIdOf(s)(id)?.name)
+                .filter(Boolean)
+                .join(' and ')}
+            </span>
+          </p>
+        ) : null}
         {s.shortlist?.activeTonight && s.shortlist.names ? <ShortlistStrip s={s} /> : null}
       </div>
     );

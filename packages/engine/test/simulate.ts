@@ -175,7 +175,10 @@ export function simulateGame(opts: SimOptions): SimResult {
     const inv = checkInvariants(res.state);
     const aud = checkEventAudiences(res.events);
     if (inv.length || aud.length) errors.push(`${cmd.type}: ${[...inv, ...aud].join('; ')}`);
-    if (res.state.players.filter(isAlive).length > aliveBefore && s.status !== 'lobby') errors.push(`${cmd.type}: alive count increased`);
+    // Nobody comes back to life, except through the knock at the door (and then by at most two).
+    const back = res.events.find((e) => e.type === 'GUESTS_RETURNED');
+    const grew = res.state.players.filter(isAlive).length - aliveBefore;
+    if (grew > 0 && s.status !== 'lobby' && (!back || grew > 2)) errors.push(`${cmd.type}: alive count increased`);
     for (const e of res.events) {
       if (e.type === 'MURDER_RESOLVED' && e.payload.victimId) {
         const traitors = s.players.filter((x) => isAlive(x) && s.roles[x.id]?.role === 'traitor').map((x) => x.id);

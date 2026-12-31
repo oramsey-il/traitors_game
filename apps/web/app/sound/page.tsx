@@ -31,6 +31,7 @@ const STINGERS: Array<[string, string, () => void]> = [
   ['faithful', 'Role: Faithful', () => sfx.forEvent('ROLE_REVEALED', { role: 'faithful' })],
   ['traitor', 'Role: Traitor', () => sfx.forEvent('ROLE_REVEALED', { role: 'traitor' })],
   ['shortlist', 'Murder shortlist', () => sfx.forEvent('SHORTLIST_SET', {})],
+  ['knock', 'A knock at the door', () => sfx.forEvent('GUESTS_RETURNED', {})],
   ['step', 'Next stage (gong)', () => sfx.play('step')],
   ['morning', 'Morning', () => sfx.play('morning')],
   ['finished', 'Game over', () => sfx.play('win')],

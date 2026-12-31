@@ -178,10 +178,32 @@ export interface Viability {
 }
 
 /** Section 4.4: baseline where every banishment hits a faithful and every murder lands. */
-export function checkViability(plan: PlanStep[], n: number, traitors: number): Viability {
+/**
+ * Players back through the knock at the door as the dinner night opens: enough (at most two) that,
+ * with one elimination at each remaining night and round table, four reach the endgame. The engine
+ * uses the same rule (`knockAtTheDoor`).
+ */
+export function returnsAt(plan: PlanStep[], i: number, alive: number): number {
+  const end = plan.findIndex((s, j) => j >= i && s.kind === 'ENDGAME_DECISION');
+  const left = plan.slice(i, end < 0 ? plan.length : end).filter((s) => s.kind === 'NIGHT' || s.kind === 'ROUNDTABLE').length;
+  return Math.max(0, Math.min(2, 4 + left - alive));
+}
+
+export function checkViability(plan: PlanStep[], n: number, traitors: number, opts: { returns?: boolean } = {}): Viability {
   const roundtables = plan.filter((s) => s.kind === 'ROUNDTABLE').length;
   const nights = plan.filter((s) => s.kind === 'NIGHT').length;
-  const aliveAtFinalRoundStart = n - Math.max(0, roundtables - 1) - nights;
+  // Anyone back through the knock at the door, walking the plan one elimination per night and round table.
+  let back = 0;
+  let walk = n;
+  plan.forEach((s, i) => {
+    if (opts.returns && s.kind === 'NIGHT' && s.dinner) {
+      const r = returnsAt(plan, i, walk);
+      back += r;
+      walk += r;
+    }
+    if (s.kind === 'ROUNDTABLE' || s.kind === 'NIGHT') walk -= 1;
+  });
+  const aliveAtFinalRoundStart = n + back - Math.max(0, roundtables - 1) - nights;
   const aliveAtEndgame = aliveAtFinalRoundStart - (roundtables > 0 ? 1 : 0);
   const warnings: Viability['warnings'] = [];
   if (traitors < 1) warnings.push({ code: 'no_traitors', message: 'There must be at least one traitor.', blocking: true });
@@ -199,7 +221,8 @@ export function checkViability(plan: PlanStep[], n: number, traitors: number): V
   const table: Viability['table'] = [];
   let alive = n;
   let lastKey = '';
-  for (const s of plan) {
+  for (const [i, s] of plan.entries()) {
+    if (opts.returns && s.kind === 'NIGHT' && s.dinner) alive += returnsAt(plan, i, alive);
     const key = `${s.day}:${s.round ?? ''}`;
     if (key !== lastKey) {
       table.push({ day: s.day, round: s.round, label: s.round ? `Day ${s.day}, round ${s.round}` : `Day ${s.day}`, alive });

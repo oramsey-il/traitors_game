@@ -73,6 +73,7 @@ export const EVENT_TYPES = {
   CAPTAIN_BRIEFED: 'players',
   CAPTAIN_TEAM_PICKED: 'public',
   DINNER_STARTED: 'public',
+  GUESTS_RETURNED: 'public',
   SHORTLIST_PICK: 'players',
   SHORTLIST_SET: 'public',
   CHAT_MESSAGE: 'any',
@@ -374,7 +375,7 @@ export interface ChannelView {
 export interface OutcomeView {
   winner: 'faithful' | 'traitors';
   reason: string;
-  roles: Record<string, { role: Role; originalRole: Role; recruitedAtStep: number | null }>;
+  roles: Record<string, { role: Role; originalRole: Role; recruitedAtStep: number | null; returnedAtStep?: number | null }>;
   /** The winning side's survivors. */
   winners: string[];
   finishedAt: string | null;
@@ -454,6 +455,10 @@ export interface ViewerState {
     captains: boolean;
     /** Which night (1 = the first) runs through dinner, or null. */
     dinnerNight: number | null;
+    /** The knock at the door is switched on for this game. */
+    returns: boolean;
+    /** The knock at the door, once it has happened: who came back (their new roles stay secret). */
+    returned: { stepIndex: number; playerIds: string[] } | null;
   };
   me: {
     id: string;

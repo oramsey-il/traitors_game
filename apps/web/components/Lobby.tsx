@@ -341,6 +341,12 @@ function Settings({ s, g }: { s: ViewerState; g: GameHook }) {
                 ))}
               </select>
             </label>
+            {draft.singleDay.dinnerNight ? (
+              <label className="mt-2 flex items-center gap-2">
+                <input type="checkbox" checked={!!draft.singleDay.returns} onChange={(e) => set(['singleDay', 'returns'], e.target.checked)} /> A knock at the door: before
+                dinner, eliminated players come back (at most two) so that four reach the endgame. Their roles are dealt again in secret
+              </label>
+            ) : null}
           </>
         ) : null}
         <label className="mt-2 flex items-center gap-2">

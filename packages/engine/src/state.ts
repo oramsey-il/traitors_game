@@ -23,6 +23,8 @@ export interface RoleSecret {
   role: Role;
   originalRole: Role;
   recruitedAtStep: number | null;
+  /** Came back through the knock at the door at this step, with a role dealt again. */
+  returnedAtStep?: number | null;
 }
 
 export interface StepState extends PlanStep {
@@ -253,6 +255,8 @@ export interface GameState {
   theatre?: boolean;
   /** A banishment left one traitor before the endgame: that night they must recruit (secret). */
   forcedRecruit?: { nightStepIdx: number } | null;
+  /** The knock at the door (public): who came back, and at which step. Their new roles are secret. */
+  returned?: { stepIdx: number; ids: string[] } | null;
   /** Latest synchronised buzz card (public). */
   lastBuzz?: { id: string; at: string; card: string | null } | null;
   idCounter: number;

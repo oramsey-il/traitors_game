@@ -147,6 +147,8 @@ export function project(
       paced: paced(s),
       captains: s.status === 'lobby' ? s.config.days === 1 && !!s.config.singleDay?.captains : !!s.captains,
       dinnerNight: s.config.days === 1 ? (s.config.singleDay?.dinnerNight ?? null) : null,
+      returns: s.config.days === 1 && !!s.config.singleDay?.dinnerNight && !!s.config.singleDay?.returns,
+      returned: s.returned ? { stepIndex: s.returned.stepIdx, playerIds: [...s.returned.ids] } : null,
       theatre: !!s.theatre,
     },
     me: meVisible
@@ -422,7 +424,7 @@ function outcomeView(s: GameState, verify?: (canonical: string, salt: string) =>
   return {
     winner: s.outcome.winner,
     reason: s.outcome.reason,
-    roles: Object.fromEntries(Object.entries(s.roles).map(([id, r]) => [id, { role: r.role, originalRole: r.originalRole, recruitedAtStep: r.recruitedAtStep }])),
+    roles: Object.fromEntries(Object.entries(s.roles).map(([id, r]) => [id, { role: r.role, originalRole: r.originalRole, recruitedAtStep: r.recruitedAtStep, returnedAtStep: r.returnedAtStep ?? null }])),
     winners: [...(s.outcome.winners ?? [])],
     finishedAt: s.finishedAt ?? null,
     revealOrder: finaleRevealOrder(s),

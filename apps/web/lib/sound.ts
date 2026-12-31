@@ -87,39 +87,160 @@ function notes(list: Note[]) {
   }
 }
 
+let clip: Float32Array | null = null;
+/** A soft clipping curve: drives the drum into harmonics that small speakers can actually play. */
+function softClip(): Float32Array {
+  if (!clip) {
+    clip = new Float32Array(1024);
+    for (let i = 0; i < clip.length; i++) {
+      const x = (i / (clip.length - 1)) * 2 - 1;
+      clip[i] = Math.tanh(x * 2.2) / Math.tanh(2.2);
+    }
+  }
+  return clip;
+}
+
 /**
- * A big drum: a pitched membrane that drops in pitch, a slap of filtered noise for the
- * attack, and a long tail in the hall. `size` 0–1 sets depth and length.
+ * A big cinematic drum. Most of its weight sits where laptop and TV speakers can reproduce it:
+ * a membrane sweeping down from about 170 Hz, driven through a soft clipper for harmonics; a thick
+ * low-mid thud of filtered noise; a crack on top; a sub tail for big speakers; and a long hall.
+ * `size` 0–1 sets depth and length, `level` the loudness.
  */
-function drum(t: number, size = 0.7, level = 0.9) {
+function drum(t: number, size = 0.8, level = 1) {
   const { ctx, noise } = audio();
-  const body = ctx.createOscillator();
-  const bg = ctx.createGain();
-  const top = 70 + 70 * (1 - size);
-  body.frequency.setValueAtTime(top * 1.8, t);
-  body.frequency.exponentialRampToValueAtTime(top, t + 0.04);
-  body.frequency.exponentialRampToValueAtTime(top * 0.55, t + 0.6 + size * 0.6);
-  const len = 0.9 + size * 1.4;
-  bg.gain.setValueAtTime(0.0001, t);
-  bg.gain.exponentialRampToValueAtTime(level, t + 0.006);
-  bg.gain.exponentialRampToValueAtTime(0.0001, t + len);
-  body.connect(bg);
-  voice(bg, 0.5);
-  body.start(t);
-  body.stop(t + len + 0.1);
-  // the skin
-  const slap = ctx.createBufferSource();
-  slap.buffer = noise;
-  const lp = ctx.createBiquadFilter();
-  lp.type = 'lowpass';
-  lp.frequency.value = 900;
+  const len = 1.1 + size * 1.9;
+  const low = 58 - size * 10;
+  // the membrane, driven
+  const drive = ctx.createGain();
+  drive.gain.value = 3;
+  const shaper = ctx.createWaveShaper();
+  shaper.curve = softClip() as Float32Array<ArrayBuffer>;
+  shaper.oversample = '2x';
+  const body = ctx.createGain();
+  body.gain.setValueAtTime(0.0001, t);
+  body.gain.exponentialRampToValueAtTime(level * 0.55, t + 0.004);
+  body.gain.exponentialRampToValueAtTime(level * 0.25, t + 0.18);
+  body.gain.exponentialRampToValueAtTime(0.0001, t + len);
+  drive.connect(shaper).connect(body);
+  voice(body, 0.55);
+  for (const [type, mult, amt] of [
+    ['sine', 1, 1],
+    ['triangle', 1.52, 0.45],
+  ] as const) {
+    const o = ctx.createOscillator();
+    o.type = type;
+    o.frequency.setValueAtTime(175 * mult, t);
+    o.frequency.exponentialRampToValueAtTime(95 * mult, t + 0.06);
+    o.frequency.exponentialRampToValueAtTime(low * mult, t + 0.5 + size * 0.5);
+    const g = ctx.createGain();
+    g.gain.value = amt;
+    o.connect(g).connect(drive);
+    o.start(t);
+    o.stop(t + len + 0.1);
+  }
+  // the thud: the skin's low-mid weight
+  const thud = ctx.createBufferSource();
+  thud.buffer = noise;
+  const bp = ctx.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.setValueAtTime(220, t);
+  bp.frequency.exponentialRampToValueAtTime(110, t + 0.3);
+  bp.Q.value = 1.1;
+  const tg = ctx.createGain();
+  tg.gain.setValueAtTime(0.0001, t);
+  tg.gain.exponentialRampToValueAtTime(level * 0.9, t + 0.003);
+  tg.gain.exponentialRampToValueAtTime(0.0001, t + 0.35 + size * 0.25);
+  thud.connect(bp).connect(tg);
+  voice(tg, 0.7);
+  thud.start(t, 0, 0.7);
+  // the crack of the stick
+  const crack = ctx.createBufferSource();
+  crack.buffer = noise;
+  const hp = ctx.createBiquadFilter();
+  hp.type = 'highpass';
+  hp.frequency.value = 1600;
+  const cg = ctx.createGain();
+  cg.gain.setValueAtTime(0.0001, t);
+  cg.gain.exponentialRampToValueAtTime(level * 0.35, t + 0.002);
+  cg.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+  crack.connect(hp).connect(cg);
+  voice(cg, 0.4);
+  crack.start(t, 0.3, 0.08);
+  // the sub tail, for speakers that can play it
+  const sub = ctx.createOscillator();
+  sub.frequency.setValueAtTime(low, t);
+  sub.frequency.exponentialRampToValueAtTime(low * 0.8, t + len);
   const sg = ctx.createGain();
   sg.gain.setValueAtTime(0.0001, t);
-  sg.gain.exponentialRampToValueAtTime(level * 0.55, t + 0.003);
-  sg.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
-  slap.connect(lp).connect(sg);
-  voice(sg, 0.6);
-  slap.start(t, 0, 0.2);
+  sg.gain.exponentialRampToValueAtTime(level * 0.35, t + 0.02);
+  sg.gain.exponentialRampToValueAtTime(0.0001, t + len * 1.2);
+  sub.connect(sg);
+  voice(sg, 0.2);
+  sub.start(t);
+  sub.stop(t + len * 1.2 + 0.1);
+}
+
+/** A low brass-like stab under a vote: the filter snaps open then closes. */
+function stab(t: number, midis: number[], level: number) {
+  const { ctx } = audio();
+  const f = ctx.createBiquadFilter();
+  f.type = 'lowpass';
+  f.Q.value = 2;
+  f.frequency.setValueAtTime(200, t);
+  f.frequency.exponentialRampToValueAtTime(1800, t + 0.05);
+  f.frequency.exponentialRampToValueAtTime(300, t + 1.2);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(level, t + 0.03);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 1.8);
+  f.connect(g);
+  voice(g, 0.8);
+  for (const m of midis) {
+    for (const det of [-8, 8]) {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.detune.value = det;
+      o.frequency.value = mtof(m);
+      const vg = ctx.createGain();
+      vg.gain.value = 1 / midis.length;
+      o.connect(vg).connect(f);
+      o.start(t);
+      o.stop(t + 1.9);
+    }
+  }
+}
+
+/** Three heavy knocks on an old wooden door. */
+function knocks(t: number) {
+  const { ctx, noise } = audio();
+  [0, 0.42, 0.84].forEach((d, i) => {
+    const at = t + d;
+    const lvl = 0.9 - i * 0.05;
+    const o = ctx.createOscillator();
+    o.frequency.setValueAtTime(190, at);
+    o.frequency.exponentialRampToValueAtTime(120, at + 0.08);
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(0.0001, at);
+    og.gain.exponentialRampToValueAtTime(lvl * 0.7, at + 0.003);
+    og.gain.exponentialRampToValueAtTime(0.0001, at + 0.22);
+    o.connect(og);
+    voice(og, 0.6);
+    o.start(at);
+    o.stop(at + 0.25);
+    const n = ctx.createBufferSource();
+    n.buffer = noise;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 520;
+    bp.Q.value = 2.5;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.0001, at);
+    ng.gain.exponentialRampToValueAtTime(lvl, at + 0.002);
+    ng.gain.exponentialRampToValueAtTime(0.0001, at + 0.12);
+    n.connect(bp).connect(ng);
+    voice(ng, 0.7);
+    n.start(at, i * 0.1, 0.15);
+  });
 }
 
 /** A sustained, string-like chord that swells in and fades: the "key" after a drum. */
@@ -205,29 +326,36 @@ function voteHit(index = 0, total = 1) {
   const { ctx } = audio();
   const t = ctx.currentTime + 0.02;
   const build = total > 1 ? Math.min(1, index / (total - 1)) : 1;
-  drum(t, 0.55 + build * 0.35, 0.6 + build * 0.35);
-  chord(t + 0.01, DREAD.map((m) => m + Math.round(build * 2)), 1.6 + build, 0.08 + build * 0.06, 700 + build * 600);
+  drum(t, 0.75 + build * 0.25, 0.75 + build * 0.25);
+  stab(t + 0.005, DREAD.map((m) => m + Math.round(build * 2)), 0.1 + build * 0.08);
+  // the last vote lands twice
+  if (build >= 1 && total > 1) drum(t + 0.32, 1, 0.9);
 }
 
-/** Banished: one heavy drum, then silence for the last words. */
+/** Banished: one great drum, then silence for the last words. */
 function banished() {
   const { ctx } = audio();
-  drum(ctx.currentTime + 0.02, 1, 1);
+  const t = ctx.currentTime + 0.02;
+  drum(t, 1, 1);
+  drum(t + 0.03, 0.9, 0.5); // a second skin, for width
 }
 
-/** The banished player's role. Faithful: a grave second drum and a minor chord. Traitor: a triumphant roll and a major chord. */
+/** The banished player's role. Faithful: two grave drums and a minor chord. Traitor: a gathering roll, a great drum and a major chord. */
 function unmasked(role: string | undefined) {
   const { ctx } = audio();
   const t = ctx.currentTime + 0.02;
   if (role === 'traitor') {
-    // the roll: quick hits building to a big one
-    [0, 0.14, 0.28, 0.42].forEach((d, i) => drum(t + d, 0.35 + i * 0.05, 0.45 + i * 0.08));
-    drum(t + 0.62, 0.9, 1);
-    chord(t + 0.66, MAJOR, 5.5, 0.2, 2600);
-    gong(t + 0.66, 62, 0.12);
+    // the roll: hits closing in, building to a great one
+    [0, 0.22, 0.4, 0.54, 0.65, 0.74, 0.82].forEach((d, i) => drum(t + d, 0.5 + i * 0.05, 0.45 + i * 0.07));
+    drum(t + 1.0, 1, 1);
+    drum(t + 1.03, 0.9, 0.55);
+    chord(t + 1.05, MAJOR, 6, 0.22, 2600);
+    gong(t + 1.05, 62, 0.14);
   } else {
     drum(t, 1, 1);
-    chord(t + 0.55, MINOR, 6, 0.18, 1100);
+    drum(t + 0.75, 1, 1);
+    drum(t + 0.78, 0.9, 0.5);
+    chord(t + 0.85, MINOR, 6.5, 0.2, 1100);
   }
 }
 
@@ -272,6 +400,9 @@ function play(name: string) {
         return gong(t, 33, 0.25);
       case 'win':
         return finished();
+      case 'knock':
+        knocks(t);
+        return chord(t + 1.4, [38, 45, 50, 53], 5, 0.12, 900);
       case 'shortlist':
         drum(t, 0.9, 0.9);
         return chord(t + 0.5, DREAD, 4, 0.12, 900);
@@ -308,6 +439,8 @@ function forEvent(type: string, payload: Record<string, unknown> = {}) {
         return play('buzz');
       case 'SHORTLIST_SET':
         return play('shortlist');
+      case 'GUESTS_RETURNED':
+        return play('knock');
       case 'GAME_FINISHED':
         return play('win');
     }

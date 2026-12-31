@@ -4,7 +4,7 @@ import { getModule, AVAILABLE_MODULES } from './minigames/registry';
 import { shuffle as shuffleList } from './rng';
 import { partition, partitionWithCaptain, teamCount } from './minigames/teams';
 import type { Participant, ViewerInfo } from './minigames/types';
-import { type PlanStep, checkViability, generatePlan, validatePlan } from './plan';
+import { type PlanStep, checkViability, generatePlan, returnsAt, validatePlan } from './plan';
 import { type Rng, pick, randomHex, shuffle } from './rng';
 import { DISCUSSION_SHARE, computeWindow, effectiveMode, floorMinutes, localDate, relativeMinutes, revoteMs, spedUp } from './schedule';
 import {
@@ -444,7 +444,7 @@ function joinGame(s: GameState, cmd: Extract<Command, { type: 'JoinGame' }>, ctx
 export function previewPlan(config: GameConfigT, n: number) {
   const plan = generatePlan(config, n, AVAILABLE_MODULES);
   const t = traitorCountFor(config, n);
-  return { plan, errors: validatePlan(plan), viability: checkViability(plan, n, t) };
+  return { plan, errors: validatePlan(plan), viability: checkViability(plan, n, t, { returns: returnsOn(config) }) };
 }
 
 function startGame(s: GameState, ctx: Ctx, em: Emitter) {
@@ -556,6 +556,8 @@ function openStep(s: GameState, idx: number, ctx: Ctx, em: Emitter): void {
       break;
     case 'NIGHT':
       settleShortlistAtNightfall(s, idx, ctx, em);
+      // Before dinner, a knock at the door. Done first, so a returning traitor joins tonight's decision.
+      if (st.dinner && returnsOn(s.config)) knockAtTheDoor(s, idx, ctx, em);
       {
         // The last traitor must recruit tonight (set by the banishment that left them alone).
         const forced = !!s.forcedRecruit && aliveTraitorIds(s).length === 1 && s.config.recruitment.mode !== 'off';
@@ -572,7 +574,7 @@ function openStep(s: GameState, idx: number, ctx: Ctx, em: Emitter): void {
         // Dinner: no clock. The traitors can act at any point; the host resumes the game when dinner is over.
         s.stepClosesAt = null;
         em.pub('DINNER_STARTED', { stepIndex: idx });
-        syncBuzz(s, ctx, em, 'night', 'Dinner is served. Night has fallen.');
+        syncBuzz(s, ctx, em, 'night', s.returned?.stepIdx === idx ? 'A knock at the door…' : 'Dinner is served. Night has fallen.');
         break;
       }
       syncBuzz(s, ctx, em, 'night', 'Night falls.');
@@ -1122,7 +1124,7 @@ function editPlan(
   const errors = validatePlan(full);
   if (errors.length) fail(errors.map((e) => e.message).join(' '));
   // Role-blind viability: uses the public traitor count, never who is left.
-  const v = checkViability(tail, s.players.filter(isAlive).length, s.traitorCount ?? 1);
+  const v = checkViability(tail, s.players.filter(isAlive).length, s.traitorCount ?? 1, { returns: returnsOn(s.config) && !s.returned });
   const blocking = v.warnings.filter((w) => w.blocking && w.code === 'few_survivors');
   if (blocking.length) fail(blocking.map((w) => w.message).join(' '));
   s.steps = [...s.steps.slice(0, s.stepIndex + 1), ...tail.map((p, i) => ({ ...p, idx: s.stepIndex + 1 + i, status: 'pending' as const, startedAt: null, endedAt: null }))];
@@ -1488,6 +1490,55 @@ function revealBanishedRole(s: GameState, ctx: Ctx, em: Emitter, by: 'player' | 
  * at the next night. Not once the endgame has begun (no night is left before the endgame
  * vote, or the players have already voted to continue), and not while two or more remain.
  */
+/** The knock at the door applies to one-evening games with a dinner night. */
+function returnsOn(config: GameConfigT): boolean {
+  return config.days === 1 && !!config.singleDay.dinnerNight && config.singleDay.returns;
+}
+
+/**
+ * The knock at the door. Enough eliminated players come back (at most two) that, with one elimination
+ * at each remaining night and round table, four reach the endgame. Faithful ghosts come first, earliest
+ * eliminated first; a banished traitor comes back only if there aren't enough Faithful ghosts, and then
+ * stays a traitor (they have read the traitors' chat, so they can't be a Faithful who knows everything).
+ *
+ * A returning Faithful is dealt a role again: a 1 in 3 chance of becoming a traitor, but never two new
+ * traitors at once, and only while the traitors stay no more than a third of the players left.
+ */
+function knockAtTheDoor(s: GameState, idx: number, ctx: Ctx, em: Emitter) {
+  if (s.returned || inEndgame(s)) return;
+  const live = s.steps.filter((x) => x.status !== 'skipped');
+  const need = returnsAt(live, live.findIndex((x) => x.idx === idx), alivePlayers(s).length);
+  if (!need) return;
+  const ghosts = s.players.filter((p) => (p.status === 'banished' || p.status === 'murdered') && !!s.roles[p.id]);
+  const byTime = (a: PlayerState, b: PlayerState) => (a.eliminatedAtStep ?? 0) - (b.eliminatedAtStep ?? 0);
+  const wasTraitor = (p: PlayerState) => (p.eliminatedRole ?? roleOf(s, p.id)) === 'traitor';
+  const chosen = [...ghosts.filter((p) => !wasTraitor(p)).sort(byTime), ...ghosts.filter(wasTraitor).sort(byTime)].slice(0, need);
+  if (!chosen.length) return;
+
+  const aliveAfter = alivePlayers(s).length + chosen.length;
+  const traitorsAfter = aliveTraitorIds(s).length + chosen.filter(wasTraitor).length;
+  const faithfulBack = chosen.filter((p) => !wasTraitor(p));
+  // A new traitor only if none of the others is one, and the traitors stay within a third.
+  const mayTurn = !chosen.some(wasTraitor) && (traitorsAfter + 1) * 3 <= aliveAfter;
+  let turned: string | null = null;
+  if (mayTurn && faithfulBack.length === 1) turned = ctx.rng.int(3) === 0 ? faithfulBack[0]!.id : null;
+  if (mayTurn && faithfulBack.length === 2) turned = [null, faithfulBack[0]!.id, faithfulBack[1]!.id][ctx.rng.int(3)]!; // each 1 in 3, never both
+
+  for (const p of chosen) {
+    const role = wasTraitor(p) || p.id === turned ? 'traitor' : 'faithful';
+    p.status = 'alive';
+    p.eliminatedAtStep = null;
+    p.eliminatedBy = null;
+    p.eliminatedRole = null;
+    delete p.roleRevealed;
+    s.roles[p.id] = { ...s.roles[p.id]!, role, returnedAtStep: idx };
+  }
+  s.returned = { stepIdx: idx, ids: chosen.map((p) => p.id) };
+  em.pub('GUESTS_RETURNED', { stepIndex: idx, playerIds: chosen.map((p) => p.id) });
+  const newTraitors = chosen.filter((p) => roleOf(s, p.id) === 'traitor').map((p) => p.id);
+  if (newTraitors.length) em.traitors('TRAITORS_REVEALED_TO_TRAITORS', { traitorIds: aliveTraitorIds(s), returnedIds: newTraitors });
+}
+
 function maybeForceRecruit(s: GameState) {
   if (s.config.recruitment.mode !== 'last_traitor') return;
   if (aliveTraitorIds(s).length !== 1 || s.extraLoops > 0) return;

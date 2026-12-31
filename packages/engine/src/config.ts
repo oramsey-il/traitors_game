@@ -107,6 +107,11 @@ export const GameConfig = z.object({
       captains: z.boolean().default(false),
       /** This night (1 = the first) runs through dinner: no clock, the host resumes the game when dinner is over. */
       dinnerNight: z.number().int().min(1).max(4).nullable().default(null),
+      /**
+       * A knock at the door: as the dinner night opens, eliminated players come back (at most two) so that
+       * four can reach the endgame. Their roles are dealt again in secret.
+       */
+      returns: z.boolean().default(false),
     })
     .prefault({}),
 
@@ -260,7 +265,7 @@ export const PRESETS: Record<string, { label: string; description: string; confi
       name: 'NYE Traitors',
       days: 1,
       players: { target: 9 },
-      singleDay: { rounds: 2, openingMiniGames: 1, captains: true, dinnerNight: 2 },
+      singleDay: { rounds: 2, openingMiniGames: 1, captains: true, dinnerNight: 2, returns: true },
       schedule: { mode: 'relative' },
     },
   },

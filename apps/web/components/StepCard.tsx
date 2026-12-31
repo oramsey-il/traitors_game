@@ -13,6 +13,7 @@ import { MissionBriefing, RoundtableBriefing } from './Briefings';
 import { ShortlistCard } from './Shortlist';
 import { CaptainTrial } from './Captain';
 import { Flame } from './Flame';
+import { KnockCard } from './Knock';
 import { GateBar, ReadyPanel } from './Ready';
 import type { MiniGameStepView } from '@traitors/shared';
 
@@ -71,7 +72,12 @@ export function StepCard({ s, g, openChannel, openDiary }: { s: ViewerState; g: 
             if (step.phase === 'briefing') return <RoundtableBriefing s={s} rt={step} g={g} />;
             return <Roundtable s={s} rt={step} g={g} />;
           case 'NIGHT':
-            return <Night s={s} ended={step.ended} openDiary={openDiary} />;
+            return (
+              <>
+                <KnockCard s={s} />
+                <Night s={s} ended={step.ended} dinner={step.dinner} openDiary={openDiary} />
+              </>
+            );
           case 'MORNING':
             return step.announced ? <Morning s={s} m={step} /> : <Gathering s={s} m={step} g={g} />;
           case 'ENDGAME_DECISION':
@@ -457,7 +463,7 @@ function Tally({ s, votes }: { s: ViewerState; votes: Array<{ targetId: string |
  * Every phone shows the same night screen (section 8.4), including the Diary
  * button: traitors pick the murder there, everyone else notes a hunch.
  */
-function Night({ s, ended, openDiary }: { s: ViewerState; ended: boolean; openDiary: () => void }) {
+function Night({ s, ended, dinner, openDiary }: { s: ViewerState; ended: boolean; dinner: boolean; openDiary: () => void }) {
   if (ended)
     return (
       <section className="card flex min-h-[40dvh] flex-col items-center justify-center bg-gradient-to-b from-[#1a1830] to-[#05060a] p-6 text-center">
@@ -477,7 +483,7 @@ function Night({ s, ended, openDiary }: { s: ViewerState; ended: boolean; openDi
         </button>
       ) : null}
       <p className="mt-6 text-xs text-muted">
-        {s.game.paced ? 'The night lasts a few minutes; then everyone says when they’re ready for the day.' : s.game.oneDay ? 'Dawn comes in a few minutes.' : 'The morning letter arrives at breakfast.'}
+        {dinner ? 'Enjoy dinner. The night runs through the meal, and the host resumes the game when you’ve eaten.' : s.game.paced ? 'The night lasts a few minutes; then everyone says when they’re ready for the day.' : s.game.oneDay ? 'Dawn comes in a few minutes.' : 'The morning letter arrives at breakfast.'}
       </p>
     </section>
   );

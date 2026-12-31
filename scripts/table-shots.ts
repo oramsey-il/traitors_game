@@ -21,7 +21,7 @@ const headers = { 'x-platform-key': key, origin: base };
 const created = await phone.request.post(`${base}/api/games`, {
   headers,
   data: {
-    config: { name: 'The Castle', days: 1, schedule: { mode: 'player_paced' }, singleDay: { rounds: 2, captains: true, dinnerNight: 2 }, traitors: { count: 2 }, miniGames: { pool: ['quiz_relay', 'challenge', 'timeline'], shuffle: false } },
+    config: { name: 'The Castle', days: 1, schedule: { mode: 'player_paced' }, singleDay: { rounds: 2, openingMiniGames: 1, captains: true, dinnerNight: 2, returns: true }, traitors: { count: 2 }, miniGames: { pool: ['quiz_relay', 'challenge', 'timeline'], shuffle: false } },
     host: { name: 'Oliver', pin: '1234', avatar: { emoji: '🦊', color: '#1d4ed8' } },
   },
 });
@@ -38,7 +38,7 @@ await tv.goto(`${base}${path}`);
 await tv.locator('input[aria-label="Table PIN"]').fill(pin);
 await tv.locator('input[aria-label="Table PIN"]').waitFor({ state: 'detached' });
 await phone.goto(`${base}/g/${code}`);
-await phone.request.post(`${base}/api/dev`, { headers, data: { op: 'fill', code, count: 8 } });
+await phone.request.post(`${base}/api/dev`, { headers, data: { op: 'fill', code, count: 6 } });
 await tv.getByRole('button', { name: /Sound off/ }).click(); // play the whole game with the score and effects on
 await tv.waitForTimeout(2500);
 await tv.screenshot({ path: `${out}/tv-00-lobby.png` });
@@ -96,6 +96,16 @@ while (Date.now() - started < 14 * 60_000) {
     await tv.waitForTimeout(5500);
     await tv.screenshot({ path: `${out}/tv-shortlist.png` });
   }
+  const back = (s.game as { returned?: { stepIndex: number } | null }).returned;
+  if (back && back.stepIndex === s.game.stepIndex && !seen.has('knock')) {
+    // The knock: the announcement with the returners' faces plays from about 6.5 s into the dinner night.
+    seen.add('knock');
+    await tv.waitForTimeout(Math.max(0, sameSince + 15_000 - Date.now()));
+    await tv.screenshot({ path: `${out}/tv-knock.png` });
+    await phone.reload();
+    await phone.waitForTimeout(1500);
+    await phone.screenshot({ path: `${out}/phone-knock.png`, fullPage: true });
+  }
   if (!seen.has(k)) {
     seen.add(k);
     // Let the scene's entrance and narration play before the picture.
@@ -141,7 +151,7 @@ while (Date.now() - started < 14 * 60_000) {
     const need = (st.captain.teamSize ?? 1) - 1;
     const others = (st.candidates as string[]).filter((id) => id !== s.me.id).slice(0, need);
     await act({ type: 'PickCaptainTeam', stepIndex: idx, memberIds: others });
-  } else if (st.kind === 'NIGHT' && st.dinner && !st.ended && Date.now() - sameSince > 7000) await host({ type: 'HostAdvance', stepIndex: idx });
+  } else if (st.kind === 'NIGHT' && st.dinner && !st.ended && Date.now() - sameSince > (seen.has('knock') ? 34_000 : 7000)) await host({ type: 'HostAdvance', stepIndex: idx });
   else if (st.kind === 'ENDGAME_DECISION' && st.phase === 'revealing' && st.revealTurn?.playerId === s.me.id && Date.now() - sameSince > 3000)
     await act({ type: 'RevealEndgameChoice', stepIndex: idx }); // the host's turn to light their flame
   else if (st.kind === 'ENDGAME_DECISION' && st.phase === 'intro' && alive && st.intro && !st.intro.iAmReady) await act({ type: 'Ack', stepIndex: idx, stage: 'discuss' });

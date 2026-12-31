@@ -40,7 +40,7 @@ export type Mood =
   | 'resolve-faithful'
   | 'resolve-traitors';
 
-export type Hit = 'swell' | 'drop' | 'hush' | 'sting' | 'flip';
+export type Hit = 'swell' | 'punch' | 'drop' | 'hush' | 'sting' | 'flip';
 
 type Voice = 'cello' | 'flute' | 'glass' | 'pizz';
 type Pulse = { kind: 'heart' | 'tick'; bpm: [number, number] } | null;
@@ -351,11 +351,17 @@ class Engine {
       this.music.gain.setTargetAtTime(1, t + (kind === 'hush' ? 5.5 : 2.2), kind === 'hush' ? 1.2 : 0.7);
       return;
     }
-    if (kind === 'swell' || kind === 'flip') {
+    if (kind === 'punch') {
+      // A vote lands: the music dips out of the drum's way, then swells back.
+      this.music.gain.cancelScheduledValues(t);
+      this.music.gain.setTargetAtTime(0.2, t, 0.03);
+      this.music.gain.setTargetAtTime(1, t + 0.9, 0.5);
+    }
+    if (kind === 'swell' || kind === 'flip' || kind === 'punch') {
       const f = this.droneFilter.frequency;
       const base = this.cutoff();
       f.cancelScheduledValues(t);
-      f.setTargetAtTime(base * (kind === 'swell' ? 2.6 : 1.8), t, 0.25);
+      f.setTargetAtTime(base * (kind === 'flip' ? 1.8 : 2.6), t, 0.25);
       f.setTargetAtTime(base, t + 1.2, 1);
       this.padGain.gain.cancelScheduledValues(t);
       this.padGain.gain.setTargetAtTime(Math.min(0.7, this.spec.pad + 0.25), t, 0.3);
@@ -649,6 +655,7 @@ export const score = {
   forEvent(type: string) {
     switch (type) {
       case 'VOTE_REVEALED':
+        return score.hit('punch');
       case 'ENDGAME_CHOICE_REVEALED':
         return score.hit('swell');
       case 'PLAYER_BANISHED':
@@ -656,6 +663,7 @@ export const score = {
         return score.hit('drop');
       case 'ROLE_REVEALED':
       case 'GAME_FINISHED':
+      case 'GUESTS_RETURNED':
         return score.hit('hush');
       case 'MORNING_GATHERING':
         return score.hit('sting');
